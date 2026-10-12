@@ -20,6 +20,7 @@ Authors, for copyright and licensing purposes.
  * Greg Roelofs
  * Guy Eric Schalnat
  * Halil Oktay
+ * Haoxiang Yan
  * James Yu
  * John Bowler
  * Joshua Inscoe

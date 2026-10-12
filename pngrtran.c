@@ -479,6 +479,19 @@ png_set_quantize(png_struct *png_ptr, png_color *palette,
    if (palette == NULL)
       return;
 
+   if (num_palette <= 0 || num_palette > PNG_MAX_PALETTE_LENGTH)
+   {
+      png_app_error(png_ptr, "png_set_quantize: invalid palette length");
+      return;
+   }
+
+   /* A maximum above the palette length is valid; it skips the reduction. */
+   if (maximum_colors <= 0)
+   {
+      png_app_error(png_ptr, "png_set_quantize: invalid maximum colors");
+      return;
+   }
+
    png_ptr->transformations |= PNG_QUANTIZE;
 
    if (full_quantize == 0)

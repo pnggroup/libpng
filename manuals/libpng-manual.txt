@@ -2046,6 +2046,10 @@ maximum_colors.  If there is a histogram, libpng will use it to make
 more intelligent choices when reducing the palette.  If there is no
 histogram, it may not do as good a job.
 
+The palette must have between 1 and 256 entries.
+The value of maximum_colors must be at least 1.
+png_set_quantize() rejects any other values.
+
    if (color_type & PNG_COLOR_MASK_COLOR)
    {
       if (png_get_valid(png_ptr, info_ptr,
