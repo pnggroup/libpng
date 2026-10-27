@@ -379,6 +379,9 @@ set(pngreadend_sources
 set(pngapngseq_sources
     contrib/libtests/pngapngseq.c
 )
+set(pngfilter_sources
+    contrib/libtests/pngfilter.c
+)
 set(pngunknown_sources
     contrib/libtests/pngunknown.c
 )
@@ -566,6 +569,15 @@ if(PNG_TESTS AND PNG_SHARED)
 
   png_add_test(NAME pngapngseq
                COMMAND pngapngseq)
+
+  # pngfilter test:
+  # Row filter selection by png_set_filter.
+  add_executable(pngfilter ${pngfilter_sources})
+  target_link_libraries(pngfilter
+                        PRIVATE png_shared)
+
+  png_add_test(NAME pngfilter
+               COMMAND pngfilter)
 
   # pngvalid tests:
   # Internal validation of standard and progressive reading,

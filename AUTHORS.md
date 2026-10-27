@@ -6,6 +6,7 @@ Authors, for copyright and licensing purposes.
 
  * Aaron Elijah Mars
  * Adam Richter
+ * Akash Deshmukh
  * Alexander Smorkalov
  * Andreas Dilger
  * Anthony Hurtado
