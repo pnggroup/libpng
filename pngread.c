@@ -3144,7 +3144,7 @@ png_image_read_direct_scaled(png_voidp argument)
    png_bytep first_row = png_voidcast(png_bytep, display->first_row);
    ptrdiff_t row_step = display->row_step;
    size_t row_bytes = png_get_rowbytes(png_ptr, info_ptr);
-   int passes;
+   int passes, pass;
 
    /* Handle interlacing. */
    switch (png_ptr->interlaced)
@@ -3162,13 +3162,20 @@ png_image_read_direct_scaled(png_voidp argument)
    }
 
    /* Read each pass using local_row as intermediate buffer. */
-   while (--passes >= 0)
+   for (pass = 0; pass < passes; ++pass)
    {
       png_uint_32 y = image->height;
       png_bytep output_row = first_row;
 
       for (; y > 0; --y)
       {
+         /* After the first pass, png_read_row only fills in the pixels that
+          * belong to the current pass, so local_row must first receive the
+          * pixels that the earlier passes have stored in output_row.
+          */
+         if (pass != 0)
+            memcpy(local_row, output_row, row_bytes);
+
          /* Read into local_row (gets transformed 8-bit data). */
          png_read_row(png_ptr, local_row, NULL);
 
