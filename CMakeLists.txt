@@ -639,6 +639,9 @@ set(pngunknown_sources
 set(pngimage_sources
     contrib/libtests/pngimage.c
 )
+set(pnginterlace_sources
+    contrib/libtests/pnginterlace.c
+)
 set(pngfix_sources
     contrib/tools/pngfix.c
 )
@@ -1014,6 +1017,15 @@ if(PNG_TESTS AND PNG_SHARED)
                COMMAND pngimage
                OPTIONS --exhaustive --list-combos --log
                FILES ${PNGSUITE_PNGS})
+
+  # pnginterlace test:
+  # Interlaced versus non-interlaced reads through the simplified API.
+  add_executable(pnginterlace ${pnginterlace_sources})
+  target_link_libraries(pnginterlace
+                        PRIVATE png_shared)
+
+  png_add_test(NAME pnginterlace
+               COMMAND pnginterlace)
 endif()
 
 if(PNG_SHARED AND PNG_TOOLS)
