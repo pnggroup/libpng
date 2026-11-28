@@ -4611,12 +4611,13 @@ defined(PNG_USER_TRANSFORM_PTR_SUPPORTED)
       png_free(png_ptr, png_ptr->big_prev_row);
       png_ptr->big_row_buf = png_ptr->big_prev_row = NULL;
 
-      if (png_ptr->interlaced != 0)
-         png_ptr->big_row_buf = (png_bytep)png_calloc(png_ptr,
-             row_bytes + 48);
-
-      else
-         png_ptr->big_row_buf = (png_bytep)png_malloc(png_ptr, row_bytes + 48);
+      /* row_bytes can exceed what png_read_IDAT_data fills for this row
+       * (e.g. the padding added above, or a short row at the image edge),
+       * so zero-initialize unconditionally rather than only for the
+       * interlaced case: a non-interlaced read left the tail uninitialized,
+       * which later filter/transform steps could read.
+       */
+      png_ptr->big_row_buf = (png_bytep)png_calloc(png_ptr, row_bytes + 48);
 
       png_ptr->big_prev_row = (png_bytep)png_malloc(png_ptr, row_bytes + 48);
 
