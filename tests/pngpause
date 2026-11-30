@@ -1,0 +1,5 @@
+#!/bin/sh
+
+# pngpause test:
+# Progressive reader pause/resume during IDAT processing.
+exec ./pngpause

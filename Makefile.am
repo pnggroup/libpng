@@ -13,7 +13,7 @@ ACLOCAL_AMFLAGS = -I scripts/autoconf
 
 # test programs - run on make check, make distcheck
 if ENABLE_TESTS
-check_PROGRAMS= pngtest pnggetset pngreadend pngapngseq pngunknown pngstest pngvalid pngimage
+check_PROGRAMS= pngtest pnggetset pngpause pngreadend pngapngseq pngunknown pngstest pngvalid pngimage
 if HAVE_CLOCK_GETTIME
 check_PROGRAMS += timepng
 endif
@@ -37,6 +37,9 @@ pngtest_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 
 pnggetset_SOURCES = contrib/libtests/pnggetset.c
 pnggetset_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
+
+pngpause_SOURCES = contrib/libtests/pngpause.c
+pngpause_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 
 pngreadend_SOURCES = contrib/libtests/pngreadend.c
 pngreadend_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
@@ -66,6 +69,7 @@ if ENABLE_TESTS
 TESTS =\
    tests/pngtest-all\
    tests/pnggetset\
+   tests/pngpause\
    tests/pngreadend\
    tests/pngapngseq\
    tests/pngvalid-gamma-16-to-8\
@@ -252,6 +256,7 @@ contrib/libtests/makepng.o: pnglibconf.h
 contrib/libtests/pngapngseq.o: pnglibconf.h
 contrib/libtests/pnggetset.o: pnglibconf.h
 contrib/libtests/pngimage.o: pnglibconf.h
+contrib/libtests/pngpause.o: pnglibconf.h
 contrib/libtests/pngreadend.o: pnglibconf.h
 contrib/libtests/pngstest.o: pnglibconf.h
 contrib/libtests/pngunknown.o: pnglibconf.h

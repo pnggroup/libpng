@@ -632,7 +632,15 @@ png_push_read_IDAT(png_struct *png_ptr)
       png_process_IDAT_data(png_ptr, png_ptr->save_buffer_ptr, save_size);
 
       png_ptr->idat_size -= idat_size;
-      png_ptr->buffer_size -= save_size;
+
+      /* If a row callback called png_process_data_pause, buffer_size was
+       * zeroed (by either png_push_save_buffer or directly).  Do not
+       * subtract the stale save_size from an already-zeroed buffer_size,
+       * as that wraps size_t to its maximum value.
+       */
+      if (png_ptr->buffer_size > 0)
+         png_ptr->buffer_size -= save_size;
+
       png_ptr->save_buffer_size -= save_size;
       png_ptr->save_buffer_ptr += save_size;
    }
@@ -658,9 +666,20 @@ png_push_read_IDAT(png_struct *png_ptr)
       png_process_IDAT_data(png_ptr, png_ptr->current_buffer_ptr, save_size);
 
       png_ptr->idat_size -= idat_size;
-      png_ptr->buffer_size -= save_size;
-      png_ptr->current_buffer_size -= save_size;
-      png_ptr->current_buffer_ptr += save_size;
+
+      /* Same pause guard as above: png_process_data_pause with save=1
+       * calls png_push_save_buffer which zeroes buffer_size AND
+       * current_buffer_size; save=0 zeroes only buffer_size.  In both
+       * cases, the stale save_size must not be subtracted from already-
+       * zeroed fields because the unsigned wraparound corrupts the
+       * buffer state, leading to out-of-bounds reads.
+       */
+      if (png_ptr->buffer_size > 0)
+      {
+         png_ptr->buffer_size -= save_size;
+         png_ptr->current_buffer_size -= save_size;
+         png_ptr->current_buffer_ptr += save_size;
+      }
    }
 
    if (png_ptr->idat_size == 0)

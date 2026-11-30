@@ -373,6 +373,9 @@ set(pngstest_sources
 set(pnggetset_sources
     contrib/libtests/pnggetset.c
 )
+set(pngpause_sources
+    contrib/libtests/pngpause.c
+)
 set(pngreadend_sources
     contrib/libtests/pngreadend.c
 )
@@ -543,6 +546,16 @@ if(PNG_TESTS AND PNG_SHARED)
 
   png_add_test(NAME pnggetset
                COMMAND pnggetset)
+
+  # pngpause test:
+  # Progressive reader pause/resume during IDAT processing.
+  add_executable(pngpause ${pngpause_sources})
+  target_link_libraries(pngpause
+                        PRIVATE png_shared
+                        PRIVATE ZLIB::ZLIB)
+
+  png_add_test(NAME pngpause
+               COMMAND pngpause)
 
   # pngreadend test:
   # Reading the end of a PNG without reading the image.
