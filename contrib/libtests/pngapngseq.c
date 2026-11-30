@@ -23,6 +23,9 @@
  *    are discarded), and a damaged checksum in a single trailing chunk must be
  *    reported while reading the frame it belongs to, as it is for IDAT.
  *
+ * The progressive reader must also skip an unknown chunk between two fdAT
+ * chunks of a frame, wherever png_process_data splits the stream.
+ *
  * The streams are built here with stored (uncompressed) deflate blocks, so
  * where each chunk ends does not depend on the zlib in use.
  */
@@ -792,7 +795,7 @@ progressive_end(png_structp png_ptr, png_infop info_ptr)
 
 static int
 read_progressive(const byte_buffer *png, const image_format *format,
-    int interlace, read_result *result)
+    int interlace, size_t step, read_result *result)
 {
    png_structp png_ptr;
    png_infop info_ptr;
@@ -836,9 +839,9 @@ read_progressive(const byte_buffer *png, const image_format *format,
        progressive_frame_end);
 
    /* Small pieces, so chunk and row boundaries fall inside a buffer. */
-   for (offset = 0; offset < png->size; offset += 7)
+   for (offset = 0; offset < png->size; offset += step)
    {
-      size_t length = png->size - offset < 7 ? png->size - offset : 7;
+      size_t length = png->size - offset < step ? png->size - offset : step;
 
       png_process_data(png_ptr, info_ptr, png->data + offset, length);
    }
@@ -848,6 +851,41 @@ read_progressive(const byte_buffer *png, const image_format *format,
 
    png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
    return 1;
+}
+
+/* Copy an APNG stream, adding an unknown ancillary chunk between every two
+ * consecutive fdAT chunks.  Returns the number of chunks added.
+ */
+static unsigned int
+insert_unknown_chunks(byte_buffer *out, const byte_buffer *png)
+{
+   png_byte body[40];
+   size_t offset = 8;
+   int after_fdat = 0;
+   unsigned int count = 0;
+
+   memset(body, 0x55, sizeof body);
+   buffer_append(out, png->data, 8);
+
+   while (offset + 12 <= png->size)
+   {
+      const png_byte *chunk = png->data + offset;
+      size_t length = ((size_t)chunk[0] << 24) | ((size_t)chunk[1] << 16) |
+          ((size_t)chunk[2] << 8) | (size_t)chunk[3];
+      int is_fdat = memcmp(chunk + 4, "fdAT", 4) == 0;
+
+      if (is_fdat != 0 && after_fdat != 0)
+      {
+         write_chunk(out, "juNk", body, sizeof body);
+         count++;
+      }
+
+      buffer_append(out, chunk, length + 12);
+      offset += length + 12;
+      after_fdat = is_fdat;
+   }
+
+   return count;
 }
 #endif /* PROGRESSIVE_READ */
 
@@ -925,7 +963,7 @@ valid_progressive_control(const image_format *format, int interlace)
       int ok;
 
       build_apng(&png, format, interlace, &valid_layouts[i]);
-      ok = read_progressive(&png, format, interlace, &result);
+      ok = read_progressive(&png, format, interlace, 7, &result);
       if (expect_success(format, interlace, &valid_layouts[i], "progressive",
           ok, &result) != 0)
          failed++;
@@ -1059,6 +1097,49 @@ bad_checksum_reported_in_its_frame(const image_format *format, int interlace)
    return failed;
 }
 
+#ifdef PNG_PROGRESSIVE_READ_SUPPORTED
+/* An unknown chunk between two fdAT chunks is skipped with a warning.  The
+ * progressive reader must resume the skip when the chunk arrives in pieces,
+ * so the frames must not depend on how the stream is split.
+ */
+static int
+unknown_chunk_in_frame_data(const image_format *format, int interlace)
+{
+   const chunk_layout *layout = &valid_layouts[4];
+   byte_buffer apng = { NULL, 0, 0 }, png = { NULL, 0, 0 };
+   int failed = 0;
+   size_t step;
+
+   build_apng(&apng, format, interlace, layout);
+   if (insert_unknown_chunks(&png, &apng) == 0)
+   {
+      fprintf(stderr, "pngapngseq: no unknown chunk was inserted\n");
+      failures++;
+      free(apng.data);
+      free(png.data);
+      return 1;
+   }
+
+   for (step = 1; step <= 16; step++)
+   {
+      read_result result;
+      char reader[80];
+      int ok;
+
+      sprintf(reader, "progressive in pieces of %lu bytes, unknown chunks",
+          (unsigned long)step);
+      ok = read_progressive(&png, format, interlace, step, &result);
+      if (expect_success(format, interlace, layout, reader, ok,
+          &result) != 0)
+         failed++;
+   }
+
+   free(apng.data);
+   free(png.data);
+   return failed;
+}
+#endif
+
 static int
 run_test(int number, const char *name, per_format_test test)
 {
@@ -1082,7 +1163,7 @@ main(void)
    int result = 0;
 
    make_crc_table();
-   printf("1..6\n");
+   printf("1..7\n");
 
    result |= run_test(1, "valid_sequential_control", valid_sequential_control);
 #ifdef PNG_PROGRESSIVE_READ_SUPPORTED
@@ -1101,6 +1182,13 @@ main(void)
        valid_packed_output_rowbytes);
 #else
    printf("ok 6 /pngapngseq/valid_packed_output_rowbytes # SKIP no packing\n");
+#endif
+#ifdef PNG_PROGRESSIVE_READ_SUPPORTED
+   result |= run_test(7, "unknown_chunk_in_frame_data",
+       unknown_chunk_in_frame_data);
+#else
+   printf("ok 7 /pngapngseq/unknown_chunk_in_frame_data # SKIP no progressive "
+       "read\n");
 #endif
 
    if (failures != 0)

@@ -7,6 +7,7 @@ Authors, for copyright and licensing purposes.
  * Aaron Elijah Mars
  * Adam Richter
  * Alexander Smorkalov
+ * Andre Kropp
  * Andreas Dilger
  * Anthony Hurtado
  * Chris Blume
