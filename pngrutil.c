@@ -1599,6 +1599,16 @@ png_handle_sPLT(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    }
 
    new_palette.depth = *entry_start++;
+
+   /* The PNG specification only defines sample depths of 8 and 16 for
+    * sPLT; reject anything else instead of storing it.
+    */
+   if (new_palette.depth != 8 && new_palette.depth != 16)
+   {
+      png_warning(png_ptr, "malformed sPLT chunk");
+      return handled_error;
+   }
+
    entry_size = (new_palette.depth == 8 ? 6 : 10);
    /* This must fit in a png_uint_32 because it is derived from the original
     * chunk data length.
