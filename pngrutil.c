@@ -657,6 +657,30 @@ png_inflate(png_struct *png_ptr, png_uint_32 owner, int finish,
    }
 }
 
+#ifdef PNG_USER_LIMITS_SUPPORTED
+/* Account 'bytes' of ancillary chunk data that is about to be stored
+ * against the total budget (PNG_USER_CHUNK_TOTAL_MAX, default 32 MB).
+ * The existing limits cap each chunk (PNG_USER_CHUNK_MALLOC_MAX) and
+ * the number of chunks (PNG_USER_CHUNK_CACHE_MAX), but neither bounds
+ * the total: 1000 text chunks of 8 MB each would retain 8 GB from a
+ * file of about 8 MB.  Returns 1 and records the bytes when the data
+ * fits within the budget, 0 when it would exceed it (the caller then
+ * skips the chunk with a benign error, as for the other limits).
+ * The accounting is overflow-safe for any 'bytes' value.
+ */
+static int
+png_chunk_total_account(png_struct *png_ptr, size_t bytes)
+{
+   if (bytes > png_ptr->user_chunk_total_max ||
+       png_ptr->chunk_bytes_cached >
+           png_ptr->user_chunk_total_max - bytes)
+      return 0;
+
+   png_ptr->chunk_bytes_cached += bytes;
+   return 1;
+}
+#endif
+
 /*
  * Decompress trailing data in a chunk.  The assumption is that read_buffer
  * points at an allocated area holding the contents of a chunk with a
@@ -1389,6 +1413,25 @@ png_handle_iCCP(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
                      if (png_icc_check_header(png_ptr, keyword, profile_length,
                               profile_header, png_ptr->color_type) != 0)
                      {
+#  ifdef PNG_USER_LIMITS_SUPPORTED
+                        /* The profile is retained in info_ptr below, so
+                         * charge it against the total ancillary budget
+                         * before allocating it.  (Charging here, rather
+                         * than at the store, also covers profiles that
+                         * later fail the tag checks; that fail-closed
+                         * over-counting matches the chunk-count limit,
+                         * which is charged on entry to the handler.)
+                         */
+                        if (png_chunk_total_account(png_ptr,
+                            profile_length) == 0)
+                        {
+                           png_crc_finish(png_ptr, length);
+                           png_chunk_benign_error(png_ptr,
+                               "ancillary chunk data exceeds total limit");
+                           return handled_error;
+                        }
+#  endif
+
                         /* Now read the tag table; a variable size buffer is
                          * needed at this point, allocate one for the whole
                          * profile.  The header check has already validated
@@ -1568,6 +1611,14 @@ png_handle_sPLT(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
          png_crc_finish(png_ptr, length);
          return handled_error;
       }
+   }
+
+   if (png_chunk_total_account(png_ptr, length) == 0)
+   {
+      png_crc_finish(png_ptr, length);
+      png_chunk_benign_error(png_ptr,
+          "ancillary chunk data exceeds total limit");
+      return handled_error;
    }
 #endif
 
@@ -1987,6 +2038,16 @@ png_handle_eXIf(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 
    png_debug(1, "in png_handle_eXIf");
 
+#  ifdef PNG_USER_LIMITS_SUPPORTED
+   if (png_chunk_total_account(png_ptr, length) == 0)
+   {
+      png_crc_finish(png_ptr, length);
+      png_chunk_benign_error(png_ptr,
+          "ancillary chunk data exceeds total limit");
+      return handled_error;
+   }
+#  endif
+
    buffer = png_read_buffer(png_ptr, length);
 
    if (buffer == NULL)
@@ -2138,6 +2199,16 @@ png_handle_pCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    png_debug1(2, "Allocating and reading pCAL chunk data (%u bytes)",
        length + 1);
 
+#  ifdef PNG_USER_LIMITS_SUPPORTED
+   if (png_chunk_total_account(png_ptr, length) == 0)
+   {
+      png_crc_finish(png_ptr, length);
+      png_chunk_benign_error(png_ptr,
+          "ancillary chunk data exceeds total limit");
+      return handled_error;
+   }
+#  endif
+
    buffer = png_read_buffer(png_ptr, length+1);
 
    if (buffer == NULL)
@@ -2255,6 +2326,16 @@ png_handle_sCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    png_debug(1, "in png_handle_sCAL");
    png_debug1(2, "Allocating and reading sCAL chunk data (%u bytes)",
        length + 1);
+
+#  ifdef PNG_USER_LIMITS_SUPPORTED
+   if (png_chunk_total_account(png_ptr, length) == 0)
+   {
+      png_crc_finish(png_ptr, length);
+      png_chunk_benign_error(png_ptr,
+          "ancillary chunk data exceeds total limit");
+      return handled_error;
+   }
+#  endif
 
    buffer = png_read_buffer(png_ptr, length+1);
 
@@ -2381,6 +2462,14 @@ png_handle_tEXt(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
          png_chunk_benign_error(png_ptr, "no space in chunk cache");
          return handled_error;
       }
+   }
+
+   if (png_chunk_total_account(png_ptr, length) == 0)
+   {
+      png_crc_finish(png_ptr, length);
+      png_chunk_benign_error(png_ptr,
+          "ancillary chunk data exceeds total limit");
+      return handled_error;
    }
 #endif
 
@@ -2514,18 +2603,27 @@ png_handle_zTXt(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
             buffer = png_ptr->read_buffer;
             buffer[uncompressed_length+(keyword_length+2)] = 0;
 
-            text.compression = PNG_TEXT_COMPRESSION_zTXt;
-            text.key = (char *)buffer;
-            text.text = (char *)(buffer + keyword_length+2);
-            text.text_length = uncompressed_length;
-            text.itxt_length = 0;
-            text.lang = NULL;
-            text.lang_key = NULL;
+#  ifdef PNG_USER_LIMITS_SUPPORTED
+            if (png_chunk_total_account(png_ptr,
+                uncompressed_length + keyword_length + 2) == 0)
+               errmsg = "ancillary chunk data exceeds total limit";
 
-            if (png_set_text_2(png_ptr, info_ptr, &text, 1) == 0)
-               return handled_ok;
+            else
+#  endif
+            {
+               text.compression = PNG_TEXT_COMPRESSION_zTXt;
+               text.key = (char *)buffer;
+               text.text = (char *)(buffer + keyword_length+2);
+               text.text_length = uncompressed_length;
+               text.itxt_length = 0;
+               text.lang = NULL;
+               text.lang_key = NULL;
 
-            errmsg = "out of memory";
+               if (png_set_text_2(png_ptr, info_ptr, &text, 1) == 0)
+                  return handled_ok;
+
+               errmsg = "out of memory";
+            }
          }
       }
 
@@ -2657,23 +2755,32 @@ png_handle_iTXt(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 
          buffer[uncompressed_length+prefix_length] = 0;
 
-         if (compressed == 0)
-            text.compression = PNG_ITXT_COMPRESSION_NONE;
+#  ifdef PNG_USER_LIMITS_SUPPORTED
+         if (png_chunk_total_account(png_ptr,
+             uncompressed_length + prefix_length) == 0)
+            errmsg = "ancillary chunk data exceeds total limit";
 
          else
-            text.compression = PNG_ITXT_COMPRESSION_zTXt;
+#  endif
+         {
+            if (compressed == 0)
+               text.compression = PNG_ITXT_COMPRESSION_NONE;
 
-         text.key = (char *)buffer;
-         text.lang = (char *)buffer + language_offset;
-         text.lang_key = (char *)buffer + translated_keyword_offset;
-         text.text = (char *)buffer + prefix_length;
-         text.text_length = 0;
-         text.itxt_length = uncompressed_length;
+            else
+               text.compression = PNG_ITXT_COMPRESSION_zTXt;
 
-         if (png_set_text_2(png_ptr, info_ptr, &text, 1) == 0)
-            return handled_ok;
+            text.key = (char *)buffer;
+            text.lang = (char *)buffer + language_offset;
+            text.lang_key = (char *)buffer + translated_keyword_offset;
+            text.text = (char *)buffer + prefix_length;
+            text.text_length = 0;
+            text.itxt_length = uncompressed_length;
 
-         errmsg = "out of memory";
+            if (png_set_text_2(png_ptr, info_ptr, &text, 1) == 0)
+               return handled_ok;
+
+            errmsg = "out of memory";
+         }
       }
    }
 
@@ -3085,6 +3192,14 @@ png_handle_unknown(png_struct *png_ptr, png_info *info_ptr,
             /* Here when the limit isn't reached or when limits are compiled
              * out; store the chunk.
              */
+#  ifdef PNG_USER_LIMITS_SUPPORTED
+            if (png_chunk_total_account(png_ptr, length) == 0)
+            {
+               png_chunk_benign_error(png_ptr,
+                   "ancillary chunk data exceeds total limit");
+               break;
+            }
+#  endif
             png_set_unknown_chunks(png_ptr, info_ptr,
                 &png_ptr->unknown_chunk, 1);
             handled = handled_saved;
