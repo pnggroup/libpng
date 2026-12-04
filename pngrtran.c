@@ -479,6 +479,13 @@ png_set_quantize(png_struct *png_ptr, png_color *palette,
    if (palette == NULL)
       return;
 
+   /* The owned palette below is fixed at PNG_MAX_PALETTE_LENGTH entries.
+    * Reject invalid caller input before copying so num_palette cannot make
+    * the copy run past that allocation.
+    */
+   if (num_palette < 0 || num_palette > PNG_MAX_PALETTE_LENGTH)
+      png_error(png_ptr, "Invalid palette length");
+
    png_ptr->transformations |= PNG_QUANTIZE;
 
    if (full_quantize == 0)
