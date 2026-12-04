@@ -394,6 +394,18 @@ struct png_struct_def
     * can occupy when decompressed.  0 means unlimited.
     */
    size_t user_chunk_malloc_max;
+
+   /* Total memory that all stored ancillary chunk data (text, iCCP,
+    * eXIf, sCAL, pCAL, sPLT and unknown chunks) can occupy together.
+    * 0 means unlimited (stored as PNG_SIZE_MAX, see png.c).
+    */
+   size_t user_chunk_total_max;
+
+   /* Running total of ancillary chunk bytes stored so far while
+    * reading this PNG.  Reset when the read struct is created; it
+    * covers both info_ptr and end_info_ptr.
+    */
+   size_t chunk_bytes_cached;
 #endif
 
 /* New member added in libpng-1.0.25 and 1.2.17 */

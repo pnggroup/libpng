@@ -282,6 +282,14 @@ png_create_png_struct,(const char *user_png_ver, void *error_ptr,
 #     else /* no compile-time limit, so default to the system limit */
       create_struct.user_chunk_malloc_max = PNG_SIZE_MAX;
 #     endif
+
+#     ifdef PNG_USER_CHUNK_TOTAL_MAX
+#        if PNG_USER_CHUNK_TOTAL_MAX > 0 /* default to compile-time limit */
+      create_struct.user_chunk_total_max = PNG_USER_CHUNK_TOTAL_MAX;
+#        else /* no compile-time limit, so default to the system limit */
+      create_struct.user_chunk_total_max = PNG_SIZE_MAX;
+#        endif
+#     endif
 #  endif
 
    /* The following two API calls simply set fields in png_struct, so it is safe
