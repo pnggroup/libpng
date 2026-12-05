@@ -31,6 +31,18 @@ jobs:
             vcpkg_triplet: arm64-windows
             cmake_generator: Visual Studio 18 2026
             cmake_generator_platform: ARM64
+          - os: windows-2025
+            vcpkg_triplet: x64-windows
+            cmake_generator: Visual Studio 17 2022
+            cmake_generator_platform: x64
+            asan: true
+            cc_flags: -fsanitize=address
+            cmake_vars: >-
+              -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+              -DCMAKE_EXE_LINKER_FLAGS=-DEBUG:FULL
+              -DCMAKE_EXE_LINKER_FLAGS_RELEASE=-INCREMENTAL:NO
+              -DCMAKE_SHARED_LINKER_FLAGS=-DEBUG:FULL
+              -DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-INCREMENTAL:NO
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -46,11 +58,29 @@ jobs:
           vcpkg integrate install
       - name: Check out the code
         uses: actions/checkout@v4
+      - name: Add the MSVC AddressSanitizer runtime to PATH
+        if: matrix.asan
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsPath = & $vswhere -latest -products '*' -version '[17.0,18.0)' `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw 'Visual Studio 17 with MSVC x64 tools was not found' }
+          $versionFile = Join-Path $vsPath 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt'
+          $toolset = (Get-Content -Raw -LiteralPath $versionFile).Trim()
+          $runtimeDir = Join-Path $vsPath "VC\Tools\MSVC\$toolset\bin\Hostx64\x64"
+          $runtimeDll = Join-Path $runtimeDir 'clang_rt.asan_dynamic-x86_64.dll'
+          if (-not (Test-Path -LiteralPath $runtimeDll -PathType Leaf)) {
+            throw 'The MSVC x64 AddressSanitizer runtime was not found'
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $runtimeDir -Encoding utf8
       - name: Run the CMake verification script
         run: bash ./ci/ci_verify_cmake.sh
         env:
           CI_CMAKE_GENERATOR: ${{ matrix.cmake_generator }}
           CI_CMAKE_GENERATOR_PLATFORM: ${{ matrix.cmake_generator_platform }}
           CI_CMAKE_TOOLCHAIN_FILE: C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+          CI_CMAKE_VARS: ${{ matrix.cmake_vars }}
+          CI_CC_FLAGS: ${{ matrix.cc_flags }}
           CI_CMAKE_BUILD_FLAGS: -j2
           CI_CTEST_FLAGS: -j2
