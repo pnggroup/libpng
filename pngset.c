@@ -142,16 +142,16 @@ png_set_cICP(const png_struct *png_ptr, png_info *info_ptr,
    if (png_ptr == NULL || info_ptr == NULL)
       return;
 
-   info_ptr->cicp_colour_primaries = colour_primaries;
-   info_ptr->cicp_transfer_function = transfer_function;
-   info_ptr->cicp_matrix_coefficients = matrix_coefficients;
-   info_ptr->cicp_video_full_range_flag = video_full_range_flag;
-
-   if (info_ptr->cicp_matrix_coefficients != 0)
+   if (matrix_coefficients != 0)
    {
       png_warning(png_ptr, "Invalid cICP matrix coefficients");
       return;
    }
+
+   info_ptr->cicp_colour_primaries = colour_primaries;
+   info_ptr->cicp_transfer_function = transfer_function;
+   info_ptr->cicp_matrix_coefficients = matrix_coefficients;
+   info_ptr->cicp_video_full_range_flag = video_full_range_flag;
 
    info_ptr->valid |= PNG_INFO_cICP;
 }
