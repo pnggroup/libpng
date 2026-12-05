@@ -564,6 +564,83 @@ test_unknown_roundtrip(void)
 }
 #endif /* PNG_STORE_UNKNOWN_CHUNKS_SUPPORTED */
 
+#ifdef PNG_cICP_SUPPORTED
+/* Test: a rejected cICP setting must not alter the accepted one. */
+static int
+test_cicp_rejected_set(void)
+{
+   png_structp png_ptr;
+   png_infop info_ptr;
+   png_byte colour_primaries = 0;
+   png_byte transfer_function = 0;
+   png_byte matrix_coefficients = 0;
+   png_byte video_full_range_flag = 0;
+
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL);
+   if (png_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_write_struct failed\n");
+      return 1;
+   }
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_info_struct failed\n");
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      fprintf(stderr, "pnggetset: libpng error in test_cicp_rejected_set\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   /* A valid setting is stored and marked as valid. */
+   png_set_cICP(png_ptr, info_ptr, 9, 16, 0, 1);
+   if (png_get_cICP(png_ptr, info_ptr, &colour_primaries,
+       &transfer_function, &matrix_coefficients,
+       &video_full_range_flag) != PNG_INFO_cICP
+       || colour_primaries != 9 || transfer_function != 16
+       || matrix_coefficients != 0 || video_full_range_flag != 1)
+   {
+      fprintf(stderr, "pnggetset: png_get_cICP returned unexpected values\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   /* An invalid setting (nonzero matrix coefficients) is rejected with a
+    * warning, and must leave the previous setting intact.
+    */
+   png_set_cICP(png_ptr, info_ptr, 1, 13, 1, 0);
+   if (png_get_cICP(png_ptr, info_ptr, &colour_primaries,
+       &transfer_function, &matrix_coefficients,
+       &video_full_range_flag) != PNG_INFO_cICP)
+   {
+      fprintf(stderr, "pnggetset: cICP lost after a rejected setting\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+   if (colour_primaries != 9 || transfer_function != 16
+       || matrix_coefficients != 0 || video_full_range_flag != 1)
+   {
+      fprintf(stderr,
+          "pnggetset: cICP changed by a rejected setting: "
+          "got {%u, %u, %u, %u}, expected {9, 16, 0, 1}\n",
+          (unsigned)colour_primaries, (unsigned)transfer_function,
+          (unsigned)matrix_coefficients, (unsigned)video_full_range_flag);
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+   return 0;
+}
+#endif /* PNG_cICP_SUPPORTED */
+
 /* Memory buffer for PNG I/O without temp files. */
 #define MEM_BUF_SIZE 4096
 
@@ -840,6 +917,18 @@ main(void)
    printf("Testing unknown chunks get-then-set roundtrip... ");
    fflush(stdout);
    if (test_unknown_roundtrip() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#ifdef PNG_cICP_SUPPORTED
+   printf("Testing cICP rejected setting... ");
+   fflush(stdout);
+   if (test_cicp_rejected_set() != 0)
    {
       printf("FAIL\n");
       result = 1;
