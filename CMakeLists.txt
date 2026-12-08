@@ -763,6 +763,15 @@ if(PNG_TESTS AND PNG_SHARED)
                COMMAND pngimage
                OPTIONS --exhaustive --list-combos --log
                FILES ${PNGSUITE_PNGS})
+
+  # pngrowfilter test:
+  # Row unfiltering across pixel strides, filter methods, and width boundaries.
+  add_executable(pngrowfilter contrib/libtests/pngrowfilter.c)
+  target_link_libraries(pngrowfilter
+                        PRIVATE png_shared)
+
+  png_add_test(NAME pngrowfilter
+               COMMAND pngrowfilter)
 endif()
 
 # Create a symlink that points to a target file (if symlinking is possible),

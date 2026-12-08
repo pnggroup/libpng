@@ -1,0 +1,5 @@
+#!/bin/sh
+
+# pngrowfilter test:
+# Row unfiltering across pixel strides, filter methods, and width boundaries.
+exec ./pngrowfilter

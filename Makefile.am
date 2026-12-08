@@ -17,6 +17,7 @@ check_PROGRAMS= pngtest pnggetset pngreadend pngapngseq pngunknown pngstest pngv
 if HAVE_CLOCK_GETTIME
 check_PROGRAMS += timepng
 endif
+check_PROGRAMS += pngrowfilter
 else
 check_PROGRAMS=
 endif
@@ -58,6 +59,9 @@ pngimage_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 
 timepng_SOURCES = contrib/libtests/timepng.c
 timepng_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
+
+pngrowfilter_SOURCES = contrib/libtests/pngrowfilter.c
+pngrowfilter_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 endif
 
 # Generally these are single line shell scripts to run a test with a particular
@@ -102,6 +106,7 @@ TESTS =\
    tests/pngunknown-vpAg\
    tests/pngimage-quick\
    tests/pngimage-full
+TESTS += tests/pngrowfilter
 endif
 
 # man pages
@@ -256,6 +261,7 @@ contrib/libtests/pngreadend.o: pnglibconf.h
 contrib/libtests/pngstest.o: pnglibconf.h
 contrib/libtests/pngunknown.o: pnglibconf.h
 contrib/libtests/pngvalid.o: pnglibconf.h
+contrib/libtests/pngrowfilter.o: pnglibconf.h
 contrib/libtests/readpng.o: pnglibconf.h
 contrib/libtests/tarith.o: pnglibconf.h
 contrib/libtests/timepng.o: pnglibconf.h
