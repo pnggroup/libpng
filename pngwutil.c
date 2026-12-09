@@ -2898,6 +2898,26 @@ png_write_reinit(png_struct *png_ptr, png_info *info_ptr,
        height > png_ptr->first_frame_height)
       png_error(png_ptr, "Oversized frame in fcTL");
 
+   /* These buffers were sized by png_write_start_row for the previous frame.
+    * That function runs again for each frame, because png_write_reset puts
+    * the row counters back, but only row_buf is reallocated unconditionally:
+    * prev_row follows the frame's filter set and try_row and tst_row are kept
+    * once allocated.  png_write_filtered_row swaps row_buf with prev_row
+    * after every row, so a buffer retained from a narrower frame can become
+    * row_buf and overflow in png_write_row.  Free them all and let
+    * png_write_start_row size them for this frame.
+    */
+   png_free(png_ptr, png_ptr->row_buf);
+   png_ptr->row_buf = NULL;
+#ifdef PNG_WRITE_FILTER_SUPPORTED
+   png_free(png_ptr, png_ptr->prev_row);
+   png_free(png_ptr, png_ptr->try_row);
+   png_free(png_ptr, png_ptr->tst_row);
+   png_ptr->prev_row = NULL;
+   png_ptr->try_row = NULL;
+   png_ptr->tst_row = NULL;
+#endif
+
    png_set_IHDR(png_ptr, info_ptr, width, height,
                 info_ptr->bit_depth, info_ptr->color_type,
                 info_ptr->interlace_type, info_ptr->compression_type,
