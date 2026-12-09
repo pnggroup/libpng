@@ -379,6 +379,9 @@ set(pngreadend_sources
 set(pngapngseq_sources
     contrib/libtests/pngapngseq.c
 )
+set(pngapngprog_sources
+    contrib/libtests/pngapngprog.c
+)
 set(pngunknown_sources
     contrib/libtests/pngunknown.c
 )
@@ -563,6 +566,19 @@ if(PNG_TESTS AND PNG_SHARED)
 
   png_add_test(NAME pngapngseq
                COMMAND pngapngseq)
+
+  # pngapngprog test:
+  # Chunk boundaries, non-APNG fallback, and zstream reset in the progressive
+  # APNG reader.
+  add_executable(pngapngprog ${pngapngprog_sources})
+  target_link_libraries(pngapngprog
+                        PRIVATE png_shared)
+
+  png_add_test(NAME pngapngprog
+               COMMAND pngapngprog)
+  set_tests_properties(pngapngprog
+                       PROPERTIES SKIP_REGULAR_EXPRESSION
+                                  "pngapngprog: SKIP:")
 
   # pngvalid tests:
   # Internal validation of standard and progressive reading,

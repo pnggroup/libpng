@@ -159,6 +159,7 @@ pngprefix.h
 /test-suite.log
 /tests/*.log
 /tests/*.trs
+/pngapngprog
 /pnggetset
 /pngimage
 /pngreadend

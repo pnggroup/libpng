@@ -201,7 +201,8 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
    chunk_name = png_ptr->chunk_name;
 
 #ifdef PNG_READ_APNG_SUPPORTED
-   if (png_ptr->num_frames_read > 0 &&
+   if ((png_ptr->apng_flags & PNG_APNG_APP) != 0 &&
+       png_ptr->num_frames_read > 0 &&
        png_ptr->num_frames_read < info_ptr->num_frames)
    {
       if (chunk_name == png_IDAT)
@@ -283,6 +284,11 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
          png_ptr->mode &= ~PNG_HAVE_CHUNK_HEADER;
 
          return;
+      }
+
+      else if (chunk_name == png_IEND)
+      {
+         png_error(png_ptr, "Not enough image data");
       }
 
       else
@@ -395,7 +401,8 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
       png_handle_acTL(png_ptr, info_ptr, png_ptr->push_length);
    }
 
-   else if (chunk_name == png_fcTL)
+   else if (chunk_name == png_fcTL &&
+       (png_ptr->mode & PNG_HAVE_IDAT) == 0)
    {
       if (png_ptr->push_length + 4 > png_ptr->buffer_size)
       {
@@ -404,6 +411,18 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
       }
 
       png_handle_fcTL(png_ptr, info_ptr, png_ptr->push_length);
+   }
+
+   else if (chunk_name == png_fdAT &&
+       (png_ptr->mode & PNG_HAVE_IDAT) == 0)
+   {
+      if (png_ptr->push_length + 4 > png_ptr->buffer_size)
+      {
+         png_push_save_buffer(png_ptr);
+         return;
+      }
+
+      png_handle_fdAT(png_ptr, info_ptr, png_ptr->push_length);
    }
 
 #endif /* PNG_READ_APNG_SUPPORTED */
@@ -533,6 +552,10 @@ png_push_restore_buffer(png_struct *png_ptr, png_byte *buffer,
 void /* PRIVATE */
 png_push_read_IDAT(png_struct *png_ptr)
 {
+#ifdef PNG_READ_APNG_SUPPORTED
+   int discard_chunk;
+#endif
+
    if ((png_ptr->mode & PNG_HAVE_CHUNK_HEADER) == 0)
    {
       png_byte chunk_length[4];
@@ -552,7 +575,8 @@ png_push_read_IDAT(png_struct *png_ptr)
       png_ptr->mode |= PNG_HAVE_CHUNK_HEADER;
 
 #ifdef PNG_READ_APNG_SUPPORTED
-      if (png_ptr->chunk_name != png_fdAT && png_ptr->num_frames_read > 0)
+      if ((png_ptr->apng_flags & PNG_APNG_APP) != 0 &&
+          png_ptr->chunk_name != png_fdAT && png_ptr->num_frames_read > 0)
       {
          if (png_ptr->flags & PNG_FLAG_ZSTREAM_ENDED)
          {
@@ -562,25 +586,18 @@ png_push_read_IDAT(png_struct *png_ptr)
             png_ptr->num_frames_read++;
             return;
          }
-         else
-         {
-            if (png_ptr->chunk_name == png_IEND)
-               png_error(png_ptr, "Not enough image data");
-            if (png_ptr->push_length + 4 > png_ptr->buffer_size)
-            {
-               png_push_save_buffer(png_ptr);
-               return;
-            }
-            png_warning(png_ptr, "Ignoring unexpected chunk in APNG sequence");
-            png_crc_finish(png_ptr, png_ptr->push_length);
-            png_ptr->mode &= ~PNG_HAVE_CHUNK_HEADER;
-            return;
-         }
+
+         if (png_ptr->chunk_name == png_IEND)
+            png_error(png_ptr, "Not enough image data");
+
+         png_warning(png_ptr, "Ignoring unexpected chunk in APNG sequence");
       }
       else
 #endif
 #ifdef PNG_READ_APNG_SUPPORTED
-      if (png_ptr->chunk_name != png_IDAT && png_ptr->num_frames_read == 0)
+      if (png_ptr->chunk_name != png_IDAT &&
+          ((png_ptr->apng_flags & PNG_APNG_APP) == 0 ||
+          png_ptr->num_frames_read == 0))
 #else
       if (png_ptr->chunk_name != png_IDAT)
 #endif
@@ -602,13 +619,23 @@ png_push_read_IDAT(png_struct *png_ptr)
       png_ptr->idat_size = png_ptr->push_length;
 
 #ifdef PNG_READ_APNG_SUPPORTED
-      if (png_ptr->num_frames_read > 0)
+      if ((png_ptr->apng_flags & PNG_APNG_APP) != 0 &&
+          png_ptr->num_frames_read > 0 && png_ptr->chunk_name == png_fdAT)
       {
          png_ensure_sequence_number(png_ptr, png_ptr->push_length);
          png_ptr->idat_size -= 4;
       }
 #endif
    }
+
+#ifdef PNG_READ_APNG_SUPPORTED
+   /* Unexpected non-fdAT chunks within an active APNG frame are streamed
+    * through the idat_size CRC path below without invoking inflate.
+    */
+   discard_chunk = (png_ptr->apng_flags & PNG_APNG_APP) != 0 &&
+       png_ptr->num_frames_read > 0 && png_ptr->chunk_name != png_fdAT &&
+       (png_ptr->flags & PNG_FLAG_ZSTREAM_ENDED) == 0;
+#endif
 
    if (png_ptr->idat_size != 0 && png_ptr->save_buffer_size != 0)
    {
@@ -629,7 +656,10 @@ png_push_read_IDAT(png_struct *png_ptr)
 
       png_calculate_crc(png_ptr, png_ptr->save_buffer_ptr, save_size);
 
-      png_process_IDAT_data(png_ptr, png_ptr->save_buffer_ptr, save_size);
+#ifdef PNG_READ_APNG_SUPPORTED
+      if (!discard_chunk)
+#endif
+         png_process_IDAT_data(png_ptr, png_ptr->save_buffer_ptr, save_size);
 
       png_ptr->idat_size -= idat_size;
       png_ptr->buffer_size -= save_size;
@@ -655,7 +685,10 @@ png_push_read_IDAT(png_struct *png_ptr)
 
       png_calculate_crc(png_ptr, png_ptr->current_buffer_ptr, save_size);
 
-      png_process_IDAT_data(png_ptr, png_ptr->current_buffer_ptr, save_size);
+#ifdef PNG_READ_APNG_SUPPORTED
+      if (!discard_chunk)
+#endif
+         png_process_IDAT_data(png_ptr, png_ptr->current_buffer_ptr, save_size);
 
       png_ptr->idat_size -= idat_size;
       png_ptr->buffer_size -= save_size;
@@ -668,6 +701,10 @@ png_push_read_IDAT(png_struct *png_ptr)
       PNG_PUSH_SAVE_BUFFER_IF_LT(4)
       png_crc_finish(png_ptr, 0);
       png_ptr->mode &= ~PNG_HAVE_CHUNK_HEADER;
+#ifdef PNG_READ_APNG_SUPPORTED
+      if (discard_chunk)
+         return;
+#endif
       png_ptr->mode |= PNG_AFTER_IDAT;
 
       /* This is the end of an IDAT or fdAT chunk, but not necessarily

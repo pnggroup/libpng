@@ -48,6 +48,7 @@ Authors, for copyright and licensing purposes.
  * Tom Tanner
  * Vadim Barkov
  * Willem van Schaik
+ * Yan Chen
  * Yuelin Wang (王跃林)
  * Yuki Sekiguchi
  * Zhijie Liang
