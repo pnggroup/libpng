@@ -4913,10 +4913,18 @@ png_progressive_read_reset(png_struct *png_ptr)
       png_ptr->iwidth = png_ptr->width;
    }
    png_ptr->flags &= ~PNG_FLAG_ZSTREAM_ENDED;
-   if (inflateReset(&(png_ptr->zstream)) != Z_OK)
-      png_error(png_ptr, "inflateReset failed");
-   png_ptr->zstream.avail_in = 0;
-   png_ptr->zstream.next_in = 0;
+   /* Release the prior frame's IDAT claim before re-claiming via
+    * png_inflate_claim; any other zowner still triggers its ownership check.
+    * Detaching here mirrors the other release sites in this file, and
+    * png_inflate_claim detaches again before inflateReset2/inflateInit2.
+    */
+   if (png_ptr->zowner == png_IDAT)
+   {
+      png_inflate_detach_buffers(png_ptr);
+      png_ptr->zowner = 0;
+   }
+   if (png_inflate_claim(png_ptr, png_IDAT) != Z_OK)
+      png_error(png_ptr, png_ptr->zstream.msg);
    png_ptr->zstream.next_out = png_ptr->row_buf;
    png_ptr->zstream.avail_out =
       (uInt)PNG_ROWBYTES(png_ptr->pixel_depth, png_ptr->iwidth) + 1;

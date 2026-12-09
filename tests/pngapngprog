@@ -1,0 +1,5 @@
+#!/bin/sh
+
+# pngapngprog test:
+# Chunk boundaries, non-APNG fallback, and zstream reset in progressive APNG.
+exec ./pngapngprog
