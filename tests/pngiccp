@@ -1,0 +1,5 @@
+#!/bin/sh
+
+# pngiccp test:
+# iCCP chunk decompression, trailer handling, and roundtrip checks.
+exec ./pngiccp
