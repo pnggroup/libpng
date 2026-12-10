@@ -160,6 +160,7 @@ pngprefix.h
 /tests/*.log
 /tests/*.trs
 /pnggetset
+/pngiccp
 /pngimage
 /pngreadend
 /pngstest
