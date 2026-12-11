@@ -88,6 +88,9 @@ option(PNG_TESTS "Build the libpng tests" ON)
 
 # Allow the users to switch on/off the use of hardware (SIMD) optimized code.
 option(PNG_HARDWARE_OPTIMIZATIONS "Enable hardware optimizations" ON)
+if(NOT PNG_HARDWARE_OPTIMIZATIONS)
+  add_compile_definitions(PNG_NO_HARDWARE=1)
+endif()
 
 # Initialize and show the target architecture variable PNG_TARGET_ARCHITECTURE.
 #
