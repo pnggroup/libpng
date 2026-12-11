@@ -29,6 +29,7 @@ project(libpng
         VERSION ${PNGLIB_VERSION}
         LANGUAGES C)
 
+include(CheckCCompilerFlag)
 include(CheckCSourceCompiles)
 include(CheckLibraryExists)
 include(GNUInstallDirs)
@@ -88,6 +89,8 @@ option(PNG_TESTS "Build the libpng tests" ON)
 
 # Allow the users to switch on/off the use of hardware (SIMD) optimized code.
 option(PNG_HARDWARE_OPTIMIZATIONS "Enable hardware optimizations" ON)
+
+option(PNG_STACK_PROTECTOR "Enable strong stack protection on supported Unix toolchains" ON)
 
 # Initialize and show the target architecture variable PNG_TARGET_ARCHITECTURE.
 #
@@ -502,6 +505,25 @@ if(NOT PNG_LIBRARY_TARGETS)
   message(SEND_ERROR "No library variant selected to build. "
                      "Please enable at least one of the following options: "
                      "PNG_SHARED, PNG_STATIC, PNG_FRAMEWORK")
+endif()
+
+if(PNG_STACK_PROTECTOR AND UNIX AND CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+  # Keep a caller's explicit stack-protection choice, including stronger modes.
+  get_directory_property(PNG_STACK_FLAGS COMPILE_OPTIONS)
+  string(APPEND PNG_STACK_FLAGS " ${CMAKE_C_FLAGS}")
+  set(PNG_STACK_CONFIGS ${CMAKE_CONFIGURATION_TYPES} ${CMAKE_BUILD_TYPE})
+  foreach(config IN LISTS PNG_STACK_CONFIGS)
+    string(TOUPPER "${config}" config_upper)
+    string(APPEND PNG_STACK_FLAGS " ${CMAKE_C_FLAGS_${config_upper}}")
+  endforeach()
+  if(NOT PNG_STACK_FLAGS MATCHES "(^|[;: \t])-f(no-)?stack-protector(-(all|strong|explicit))?($|[;> \t])")
+    check_c_compiler_flag("-fstack-protector-strong" PNG_HAVE_STACK_PROTECTOR_STRONG)
+    if(PNG_HAVE_STACK_PROTECTOR_STRONG)
+      foreach(target IN LISTS PNG_LIBRARY_TARGETS)
+        target_compile_options(${target} PRIVATE -fstack-protector-strong)
+      endforeach()
+    endif()
+  endif()
 endif()
 
 if(PNG_TESTS AND PNG_SHARED)
