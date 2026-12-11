@@ -106,6 +106,12 @@ As when using the simple configure method described above, "/path" points to
 the installation directory where you want to put the libpng "lib", "include",
 and "bin" subdirectories.
 
+CMake builds of libpng enable strong stack protection on supported Unix
+toolchains. This covers the shared library, static library and macOS
+framework. If the build already specifies a stack-protection flag, CMake
+uses that choice. To disable libpng's default, configure with
+-DPNG_STACK_PROTECTOR=OFF.
+
 V. Directory structure
 
 You can rename the directories that you downloaded (they
