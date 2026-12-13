@@ -858,6 +858,140 @@ if(NOT WIN32 OR CYGWIN OR MINGW)
   create_symlink(libpng-config FILE libpng${PNGLIB_ABI_VERSION}-config)
 endif()
 
+# Optional defensive build hardening.
+#
+# Flags are added only when the toolchain supports them and the downstream
+# has not already selected a value for the same family.  Existing
+# optimisation/debug flags are never replaced.  PNG_HARDENING=OFF restores
+# the previous build behaviour exactly.
+option(PNG_HARDENING "Add supported compiler and linker hardening flags" ON)
+if(PNG_HARDENING)
+  include(CheckCCompilerFlag)
+  include(CheckCSourceCompiles)
+
+  # Downstream flags already in effect.  The standard configurations, the
+  # active build type and every configuration declared by a multi-config
+  # generator are scanned, so per-configuration compiler and linker flags are
+  # respected even when CMAKE_BUILD_TYPE is empty.
+  set(_png_configs DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+  if(CMAKE_BUILD_TYPE)
+    list(APPEND _png_configs "${CMAKE_BUILD_TYPE}")
+  endif()
+  if(CMAKE_CONFIGURATION_TYPES)
+    list(APPEND _png_configs ${CMAKE_CONFIGURATION_TYPES})
+  endif()
+  list(TRANSFORM _png_configs TOUPPER)
+  list(REMOVE_DUPLICATES _png_configs)
+
+  set(_png_downstream_flags "")
+  foreach(_png_flag_var CMAKE_C_FLAGS CMAKE_EXE_LINKER_FLAGS CMAKE_SHARED_LINKER_FLAGS)
+    string(APPEND _png_downstream_flags " ${${_png_flag_var}}")
+    foreach(_png_config IN LISTS _png_configs)
+      string(APPEND _png_downstream_flags " ${${_png_flag_var}_${_png_config}}")
+    endforeach()
+  endforeach()
+  string(TOLOWER "${_png_downstream_flags}" _png_downstream_flags_lc)
+
+  set(PNG_HARDENING_COMPILE_OPTIONS "")
+  set(PNG_HARDENING_LINK_OPTIONS "")
+  set(PNG_HARDENING_PIE_COMPILE_OPTIONS "")
+  set(PNG_HARDENING_PIE_LINK_OPTIONS "")
+
+  # Preserve the check state owned by the including project.
+  set(_png_saved_required_flags "${CMAKE_REQUIRED_FLAGS}")
+  set(_png_saved_required_link_options "${CMAKE_REQUIRED_LINK_OPTIONS}")
+
+  # Stack protection: skip when the toolchain already enables it.
+  if(NOT _png_downstream_flags_lc MATCHES "-f(no-)?stack-protector")
+    set(CMAKE_REQUIRED_FLAGS "-O2")
+    check_c_source_compiles("
+#ifndef __SSP_STRONG__
+#error strong stack protector not enabled
+#endif
+int main(void) { return 0; }
+" PNG_ALREADY_STACK_PROTECTED)
+    unset(CMAKE_REQUIRED_FLAGS)
+    if(NOT PNG_ALREADY_STACK_PROTECTED)
+      check_c_compiler_flag("-fstack-protector-strong" PNG_HAS_STACK_PROTECTOR)
+      if(PNG_HAS_STACK_PROTECTOR)
+        list(APPEND PNG_HARDENING_COMPILE_OPTIONS "-fstack-protector-strong")
+      endif()
+    endif()
+  endif()
+
+  # Fortification is glibc-specific: only on Linux, and only when the
+  # toolchain has not already defined it at the same or a stronger level.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
+     AND NOT _png_downstream_flags_lc MATCHES "fortify_source")
+    set(CMAKE_REQUIRED_FLAGS "-O2")
+    check_c_source_compiles("
+#if !defined(_FORTIFY_SOURCE) || _FORTIFY_SOURCE < 2
+#error fortify source not enabled
+#endif
+int main(void) { return 0; }
+" PNG_ALREADY_FORTIFIED)
+    unset(CMAKE_REQUIRED_FLAGS)
+    if(NOT PNG_ALREADY_FORTIFIED)
+      check_c_compiler_flag("-O2 -D_FORTIFY_SOURCE=2" PNG_HAS_FORTIFY_SOURCE)
+      if(PNG_HAS_FORTIFY_SOURCE)
+        list(APPEND PNG_HARDENING_COMPILE_OPTIONS
+             "$<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=2>")
+      endif()
+    endif()
+  endif()
+
+  # Position-independent executables.
+  if(NOT _png_downstream_flags_lc MATCHES "pie")
+    check_c_compiler_flag("-fPIE" PNG_HAS_PIE_COMPILE)
+    set(CMAKE_REQUIRED_LINK_OPTIONS "-pie")
+    check_c_source_compiles("int main(void) { return 0; }" PNG_HAS_PIE_LINK)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    if(PNG_HAS_PIE_COMPILE AND PNG_HAS_PIE_LINK)
+      list(APPEND PNG_HARDENING_PIE_COMPILE_OPTIONS "-fPIE")
+      list(APPEND PNG_HARDENING_PIE_LINK_OPTIONS "-pie")
+    endif()
+  endif()
+
+  # Full RELRO: read-only relocation tables and immediate binding.
+  if(NOT _png_downstream_flags_lc MATCHES "relro"
+     AND NOT _png_downstream_flags_lc MATCHES "now")
+    set(CMAKE_REQUIRED_LINK_OPTIONS "-Wl,-z,relro,-z,now")
+    check_c_source_compiles("int main(void) { return 0; }" PNG_HAS_FULL_RELRO)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    if(PNG_HAS_FULL_RELRO)
+      list(APPEND PNG_HARDENING_LINK_OPTIONS "-Wl,-z,relro,-z,now")
+    endif()
+  endif()
+
+  set(CMAKE_REQUIRED_FLAGS "${_png_saved_required_flags}")
+  set(CMAKE_REQUIRED_LINK_OPTIONS "${_png_saved_required_link_options}")
+
+  foreach(_png_target png_shared png_static png_framework)
+    if(TARGET ${_png_target})
+      target_compile_options(${_png_target} PRIVATE ${PNG_HARDENING_COMPILE_OPTIONS})
+    endif()
+  endforeach()
+  foreach(_png_target png_shared png_framework)
+    if(TARGET ${_png_target})
+      target_link_options(${_png_target} PRIVATE ${PNG_HARDENING_LINK_OPTIONS})
+    endif()
+  endforeach()
+  foreach(_png_target pngtest pnggetset pngreadend pngapngseq pngvalid pngstest pngunknown pngimage)
+    if(TARGET ${_png_target})
+      target_compile_options(${_png_target} PRIVATE
+                             ${PNG_HARDENING_COMPILE_OPTIONS}
+                             ${PNG_HARDENING_PIE_COMPILE_OPTIONS})
+      target_link_options(${_png_target} PRIVATE
+                          ${PNG_HARDENING_LINK_OPTIONS}
+                          ${PNG_HARDENING_PIE_LINK_OPTIONS})
+    endif()
+  endforeach()
+
+  message(STATUS "Hardening compile options: ${PNG_HARDENING_COMPILE_OPTIONS}")
+  message(STATUS "Hardening link options: ${PNG_HARDENING_LINK_OPTIONS}")
+  message(STATUS "Hardening PIE options: ${PNG_HARDENING_PIE_COMPILE_OPTIONS} ${PNG_HARDENING_PIE_LINK_OPTIONS}")
+endif()
+
 # Install.
 if(NOT SKIP_INSTALL_LIBRARIES AND NOT SKIP_INSTALL_ALL)
   install(TARGETS ${PNG_LIBRARY_TARGETS}

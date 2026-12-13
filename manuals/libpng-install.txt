@@ -106,6 +106,17 @@ As when using the simple configure method described above, "/path" points to
 the installation directory where you want to put the libpng "lib", "include",
 and "bin" subdirectories.
 
+The CMake build enables supported compiler and linker hardening flags by
+default.  This adds stack protection and, on Linux, fortification (except in
+Debug builds) to the library and the tools, position-independent executables
+for the tools, and full RELRO with immediate binding for the shared library
+and the tools.  Every flag is feature-tested; unsupported flags are skipped,
+and a flag family is left untouched if the downstream build has already
+selected a value for it.  On platforms or compilers that do not support these
+flags, nothing is added.  To disable all of them, type
+
+    cmake . -DPNG_HARDENING=OFF
+
 V. Directory structure
 
 You can rename the directories that you downloaded (they
