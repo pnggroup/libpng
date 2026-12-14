@@ -773,6 +773,152 @@ test_plte_palette_sync(void)
    return 0;
 }
 
+#if defined(PNG_READ_SHIFT_SUPPORTED) && defined(PNG_READ_sBIT_SUPPORTED) && \
+    defined(PNG_WRITE_sBIT_SUPPORTED)
+/* Test: shift a 4-bit palette image by its sBIT values of 5, 6 and 5. */
+static const png_color sbit_shift_palette[2] =
+{
+   { 255, 255, 255 },
+   { 128,  64,  32 }
+};
+
+static const png_color sbit_shift_expected[2] =
+{
+   {  31,  63,  31 },
+   {  16,  16,   4 }
+};
+
+static int
+test_sbit_palette_shift(void)
+{
+   mem_buf buf;
+   png_struct *png_ptr;
+   png_info *info_ptr;
+   png_color_8 sig_bit;
+   png_color_8 *got_sig_bit;
+   png_color *got_palette;
+   int num_palette;
+   png_byte row[1];
+   int i;
+
+   /* Write a 1x1 4-bit palette PNG with sBIT = 5,6,5. */
+   buf.len = 0;
+   buf.pos = 0;
+
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL);
+   if (png_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_write_struct failed\n");
+      return 1;
+   }
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_info_struct failed\n");
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      fprintf(stderr, "pnggetset: libpng error in test_sbit_palette_shift"
+          " (write)\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   png_set_write_fn(png_ptr, &buf, mem_write, mem_flush);
+   png_set_IHDR(png_ptr, info_ptr, 1, 1, 4, PNG_COLOR_TYPE_PALETTE,
+       PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE,
+       PNG_FILTER_TYPE_BASE);
+   png_set_PLTE(png_ptr, info_ptr, sbit_shift_palette, 2);
+   memset(&sig_bit, 0, sizeof sig_bit);
+   sig_bit.red = 5;
+   sig_bit.green = 6;
+   sig_bit.blue = 5;
+   png_set_sBIT(png_ptr, info_ptr, &sig_bit);
+   png_write_info(png_ptr, info_ptr);
+
+   row[0] = 0;
+   png_write_row(png_ptr, row);
+   png_write_end(png_ptr, info_ptr);
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+
+   /* Read it back and shift it by the sBIT values in the file. */
+   buf.pos = 0;
+
+   png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL);
+   if (png_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_read_struct failed\n");
+      return 1;
+   }
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_info_struct failed\n");
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      fprintf(stderr, "pnggetset: libpng error in test_sbit_palette_shift"
+          " (read)\n");
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+      return 1;
+   }
+
+   png_set_read_fn(png_ptr, &buf, mem_read);
+   png_read_info(png_ptr, info_ptr);
+
+   if (png_get_sBIT(png_ptr, info_ptr, &got_sig_bit) == 0)
+   {
+      fprintf(stderr, "pnggetset: sBIT chunk not found\n");
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+      return 1;
+   }
+
+   png_set_shift(png_ptr, got_sig_bit);
+   png_read_update_info(png_ptr, info_ptr);
+
+   if (png_get_PLTE(png_ptr, info_ptr, &got_palette, &num_palette) == 0 ||
+       num_palette != 2)
+   {
+      fprintf(stderr, "pnggetset: png_get_PLTE failed after update\n");
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+      return 1;
+   }
+
+   for (i = 0; i < 2; i++)
+   {
+      if ((got_palette[i].red != sbit_shift_expected[i].red)
+          || (got_palette[i].green != sbit_shift_expected[i].green)
+          || (got_palette[i].blue != sbit_shift_expected[i].blue))
+      {
+         fprintf(stderr,
+             "pnggetset: palette entry %d not shifted: got {%u, %u, %u}\n",
+             i,
+             (unsigned)got_palette[i].red,
+             (unsigned)got_palette[i].green,
+             (unsigned)got_palette[i].blue);
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+   }
+
+   png_read_row(png_ptr, row, NULL);
+   png_read_end(png_ptr, NULL);
+   png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+
+   return 0;
+}
+#endif /* READ_SHIFT && READ_sBIT && WRITE_sBIT */
+
 int
 main(void)
 {
@@ -857,6 +1003,19 @@ main(void)
    }
    else
       printf("PASS\n");
+
+#if defined(PNG_READ_SHIFT_SUPPORTED) && defined(PNG_READ_sBIT_SUPPORTED) && \
+    defined(PNG_WRITE_sBIT_SUPPORTED)
+   printf("Testing sBIT shift of a low bit depth palette... ");
+   fflush(stdout);
+   if (test_sbit_palette_shift() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
 
    return result;
 }
