@@ -1944,6 +1944,8 @@ png_write_start_row(png_structrp png_ptr)
    if (buf_size == 0)
       png_error(png_ptr, "Row has too many bytes to allocate in memory");
 
+   png_ptr->row_buf_size = buf_size;
+
    /* 1.5.6: added to allow checking in the row write code. */
    png_ptr->transformed_pixel_depth = png_ptr->pixel_depth;
    png_ptr->maximum_pixel_depth = (png_byte)usr_pixel_depth;

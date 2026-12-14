@@ -4619,6 +4619,8 @@ defined(PNG_USER_TRANSFORM_PTR_SUPPORTED)
       png_error(png_ptr, "This image requires a row greater than 64KB");
 #endif
 
+   png_ptr->row_buf_size = row_bytes;
+
    if (row_bytes + 48 > png_ptr->old_big_row_buf_size)
    {
       png_free(png_ptr, png_ptr->big_row_buf);
