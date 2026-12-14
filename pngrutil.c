@@ -4084,7 +4084,7 @@ png_do_read_interlace(png_row_info *row_info, png_byte *row, int pass,
 
             for (i = 0; i < row_info->width; i++)
             {
-               png_byte v[8]; /* SAFE; pixel_depth does not exceed 64 */
+               png_byte v[32]; /* SAFE; pixel_depth <= 255, pixel_bytes <= 31 */
                int j;
 
                memcpy(v, sp, pixel_bytes);
@@ -4750,10 +4750,144 @@ png_read_start_row(png_struct *png_ptr)
 
 #if defined(PNG_READ_USER_TRANSFORM_SUPPORTED) && \
 defined(PNG_USER_TRANSFORM_PTR_SUPPORTED)
-   if ((png_ptr->transformations & PNG_USER_TRANSFORM) != 0)
+   if ((png_ptr->transformations & PNG_USER_TRANSFORM) != 0 &&
+       (png_ptr->user_transform_depth != 0 ||
+        png_ptr->user_transform_channels != 0))
    {
-      unsigned int user_pixel_depth = png_ptr->user_transform_depth *
-         png_ptr->user_transform_channels;
+      unsigned int user_depth = png_ptr->user_transform_depth;
+      unsigned int user_channels = png_ptr->user_transform_channels;
+      unsigned int user_pixel_depth;
+
+      /* A zero depth or channel count means "unchanged" (matching
+       * png_read_transform_info and png_do_read_transformations), so
+       * resolve any zero field from the post-transform format before
+       * computing the required row buffer pixel depth.
+       */
+      if (user_depth == 0 || user_channels == 0)
+      {
+         unsigned int depth = png_ptr->bit_depth;
+         unsigned int color_type = png_ptr->color_type;
+
+         /* Mirror png_do_read_transformations() order so the resolved format
+          * matches what read_user_transform_fn actually receives, including
+          * PNG_BACKGROUND_IS_GRAY splitting PNG_GRAY_TO_RGB around
+          * PNG_QUANTIZE and PNG_EXPAND_16.
+          */
+#ifdef PNG_READ_EXPAND_SUPPORTED
+         if ((png_ptr->transformations & PNG_EXPAND) != 0)
+         {
+            if (color_type == PNG_COLOR_TYPE_PALETTE)
+            {
+               if (png_ptr->num_trans > 0)
+                  color_type = PNG_COLOR_TYPE_RGB_ALPHA;
+
+               else
+                  color_type = PNG_COLOR_TYPE_RGB;
+
+               depth = 8;
+            }
+
+            else
+            {
+               if (png_ptr->num_trans != 0 &&
+                   (png_ptr->transformations & PNG_EXPAND_tRNS) != 0)
+                  color_type |= PNG_COLOR_MASK_ALPHA;
+
+               if (depth < 8)
+                  depth = 8;
+            }
+         }
+#endif
+
+#ifdef PNG_READ_STRIP_ALPHA_SUPPORTED
+         if ((png_ptr->transformations & PNG_STRIP_ALPHA) != 0)
+            color_type &= ~(unsigned int)PNG_COLOR_MASK_ALPHA;
+#endif
+
+#ifdef PNG_READ_RGB_TO_GRAY_SUPPORTED
+         if ((png_ptr->transformations & PNG_RGB_TO_GRAY) != 0 &&
+             (color_type & PNG_COLOR_MASK_PALETTE) == 0)
+            color_type &= ~(unsigned int)PNG_COLOR_MASK_COLOR;
+#endif
+
+#ifdef PNG_READ_GRAY_TO_RGB_SUPPORTED
+         if ((png_ptr->transformations & PNG_GRAY_TO_RGB) != 0 &&
+             (png_ptr->mode & PNG_BACKGROUND_IS_GRAY) == 0 &&
+             depth >= 8 && (color_type & PNG_COLOR_MASK_COLOR) == 0)
+            color_type |= PNG_COLOR_MASK_COLOR;
+#endif
+
+         if (depth == 16)
+         {
+#ifdef PNG_READ_16BIT_SUPPORTED
+#  ifdef PNG_READ_SCALE_16_TO_8_SUPPORTED
+            if ((png_ptr->transformations & PNG_SCALE_16_TO_8) != 0)
+               depth = 8;
+#  endif
+#  ifdef PNG_READ_STRIP_16_TO_8_SUPPORTED
+            if ((png_ptr->transformations & PNG_16_TO_8) != 0)
+               depth = 8;
+#  endif
+#else
+            depth = 8;
+#endif
+         }
+
+#ifdef PNG_READ_QUANTIZE_SUPPORTED
+         if ((png_ptr->transformations & PNG_QUANTIZE) != 0 &&
+             (color_type == PNG_COLOR_TYPE_RGB ||
+              color_type == PNG_COLOR_TYPE_RGB_ALPHA) &&
+             png_ptr->palette_lookup != NULL && depth == 8)
+            color_type = PNG_COLOR_TYPE_PALETTE;
+#endif
+
+#ifdef PNG_READ_EXPAND_16_SUPPORTED
+         if ((png_ptr->transformations & PNG_EXPAND_16) != 0 &&
+             depth == 8 && color_type != PNG_COLOR_TYPE_PALETTE)
+            depth = 16;
+#endif
+
+#ifdef PNG_READ_GRAY_TO_RGB_SUPPORTED
+         if ((png_ptr->transformations & PNG_GRAY_TO_RGB) != 0 &&
+             (png_ptr->mode & PNG_BACKGROUND_IS_GRAY) != 0 &&
+             depth >= 8 && (color_type & PNG_COLOR_MASK_COLOR) == 0)
+            color_type |= PNG_COLOR_MASK_COLOR;
+#endif
+
+#ifdef PNG_READ_PACK_SUPPORTED
+         if ((png_ptr->transformations & PNG_PACK) != 0 && depth < 8)
+            depth = 8;
+#endif
+
+         if (user_depth == 0)
+            user_depth = depth;
+
+         if (user_channels == 0)
+         {
+            if (color_type == PNG_COLOR_TYPE_PALETTE ||
+                (color_type & PNG_COLOR_MASK_COLOR) == 0)
+               user_channels = 1;
+
+            else
+               user_channels = 3;
+
+            if ((color_type & PNG_COLOR_MASK_ALPHA) != 0)
+               user_channels++;
+
+#ifdef PNG_READ_FILLER_SUPPORTED
+            if ((png_ptr->transformations & PNG_FILLER) != 0 &&
+                depth >= 8 &&
+                (color_type == PNG_COLOR_TYPE_RGB ||
+                 color_type == PNG_COLOR_TYPE_GRAY))
+               user_channels++;
+#endif
+         }
+      }
+
+      user_pixel_depth = user_depth * user_channels;
+
+      if (user_pixel_depth > 255U)
+         png_error(png_ptr, "invalid user transform pixel depth");
 
       if (user_pixel_depth > max_pixel_depth)
          max_pixel_depth = user_pixel_depth;
@@ -4771,8 +4905,16 @@ defined(PNG_USER_TRANSFORM_PTR_SUPPORTED)
     */
    row_bytes = ((png_ptr->width + 7) & ~((png_uint_32)7));
    /* Calculate the maximum bytes needed, adding a byte and a pixel
-    * for safety's sake
+    * for safety's sake.  png_check_IHDR guards width against 8-byte pixels,
+    * so re-check when a user transform widens pixels beyond 64 bits.
     */
+   if (max_pixel_depth > 64)
+   {
+      size_t max_pixel_bytes = ((size_t)max_pixel_depth + 7) >> 3U;
+
+      if (row_bytes > ((PNG_SIZE_MAX - 48 - 1) / max_pixel_bytes) - 1)
+         png_error(png_ptr, "Row has too many bytes to allocate in memory");
+   }
    row_bytes = PNG_ROWBYTES(max_pixel_depth, row_bytes) +
        1 + ((max_pixel_depth + 7) >> 3U);
 

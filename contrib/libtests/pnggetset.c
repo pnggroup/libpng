@@ -910,6 +910,845 @@ test_quantize_arguments(void)
 }
 #endif /* PNG_READ_QUANTIZE_SUPPORTED */
 
+#if defined(PNG_READ_USER_TRANSFORM_SUPPORTED) && \
+    defined(PNG_USER_TRANSFORM_PTR_SUPPORTED) && \
+    defined(PNG_SEQUENTIAL_READ_SUPPORTED) && \
+    defined(PNG_WRITE_SUPPORTED)
+static void PNGCBAPI
+user_transform_quiet_error(png_structp png_ptr, png_const_charp error_message)
+{
+   (void)error_message;
+   png_longjmp(png_ptr, 1);
+}
+
+static void PNGCBAPI
+expand_8_to_16_cb(png_structp png_ptr, png_row_infop row_info, png_bytep data)
+{
+   size_t count = (size_t)row_info->width * row_info->channels;
+   size_t i;
+
+   (void)png_ptr;
+
+   for (i = count; i > 0; i--)
+   {
+      png_byte v = data[i - 1];
+      data[(i - 1) * 2] = v;
+      data[(i - 1) * 2 + 1] = v;
+   }
+}
+
+static void PNGCBAPI
+expand_gray_to_rgba_cb(png_structp png_ptr, png_row_infop row_info,
+    png_bytep data)
+{
+   size_t i;
+
+   (void)png_ptr;
+
+   for (i = row_info->width; i > 0; i--)
+   {
+      png_byte g = data[i - 1];
+      size_t dst = (i - 1) * 4;
+      data[dst] = g;
+      data[dst + 1] = g;
+      data[dst + 2] = g;
+      data[dst + 3] = 255;
+   }
+}
+
+#if defined(PNG_READ_INTERLACING_SUPPORTED) && \
+    defined(PNG_WRITE_INTERLACING_SUPPORTED)
+static void PNGCBAPI
+expand_rgb8_to_5ch16_cb(png_structp png_ptr, png_row_infop row_info,
+    png_bytep data)
+{
+   size_t i;
+
+   (void)png_ptr;
+
+   for (i = row_info->width; i > 0; i--)
+   {
+      size_t src = (i - 1) * 3;
+      size_t dst = (i - 1) * 10;
+      png_byte r = data[src];
+      png_byte g = data[src + 1];
+      png_byte b = data[src + 2];
+
+      data[dst + 0] = r;
+      data[dst + 1] = r;
+      data[dst + 2] = g;
+      data[dst + 3] = g;
+      data[dst + 4] = b;
+      data[dst + 5] = b;
+      data[dst + 6] = 0xff;
+      data[dst + 7] = 0xff;
+      data[dst + 8] = (png_byte)(r ^ g ^ b);
+      data[dst + 9] = 0x5a;
+   }
+}
+#endif /* READ_INTERLACING && WRITE_INTERLACING */
+
+static void PNGCBAPI
+overflow_row_info_cb(png_structp png_ptr, png_row_infop row_info,
+    png_bytep data)
+{
+   (void)png_ptr;
+   (void)data;
+   row_info->bit_depth = 16;
+   row_info->channels = 17;
+}
+
+#ifdef PNG_PROGRESSIVE_READ_SUPPORTED
+typedef struct
+{
+   png_byte *rows[8];
+   int depth;
+   int channels;
+   png_user_transform_ptr transform_fn;
+   int interlace;
+   int end_seen;
+} prog_user_ctx;
+
+static void PNGCBAPI
+prog_user_info_cb(png_structp png_ptr, png_infop info_ptr)
+{
+   prog_user_ctx *ctx = (prog_user_ctx *)png_get_progressive_ptr(png_ptr);
+
+   png_set_read_user_transform_fn(png_ptr, ctx->transform_fn);
+   png_set_user_transform_info(png_ptr, NULL, ctx->depth, ctx->channels);
+#if defined(PNG_READ_INTERLACING_SUPPORTED) && \
+    defined(PNG_WRITE_INTERLACING_SUPPORTED)
+   if (ctx->interlace != 0)
+      (void)png_set_interlace_handling(png_ptr);
+#endif
+   png_read_update_info(png_ptr, info_ptr);
+}
+
+static void PNGCBAPI
+prog_user_row_cb(png_structp png_ptr, png_bytep new_row, png_uint_32 row_num,
+    int pass)
+{
+   prog_user_ctx *ctx = (prog_user_ctx *)png_get_progressive_ptr(png_ptr);
+
+   (void)pass;
+   if (new_row != NULL && row_num < 8)
+      png_progressive_combine_row(png_ptr, ctx->rows[row_num], new_row);
+}
+
+static void PNGCBAPI
+prog_user_end_cb(png_structp png_ptr, png_infop info_ptr)
+{
+   prog_user_ctx *ctx = (prog_user_ctx *)png_get_progressive_ptr(png_ptr);
+
+   (void)info_ptr;
+   ctx->end_seen = 1;
+}
+#endif /* PROGRESSIVE_READ */
+
+static int
+write_test_png(mem_buf *buf, png_uint_32 width, png_uint_32 height,
+    int bit_depth, int color_type, int interlace_type,
+    png_bytepp rows)
+{
+   png_structp png_ptr;
+   png_infop info_ptr;
+
+   buf->len = 0;
+   buf->pos = 0;
+
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL);
+   if (png_ptr == NULL)
+      return 1;
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   png_set_write_fn(png_ptr, buf, mem_write, mem_flush);
+   png_set_IHDR(png_ptr, info_ptr, width, height, bit_depth, color_type,
+       interlace_type, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+   png_write_info(png_ptr, info_ptr);
+   png_write_image(png_ptr, rows);
+   png_write_end(png_ptr, info_ptr);
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+   return 0;
+}
+
+/* Test: read user transform row buffer sizing, interlace replication with
+ * pixel_depth > 64, and rejection of pixel_depth > 255 overflow.
+ */
+static int
+test_read_user_transform_row_sizing(void)
+{
+   mem_buf buf;
+   png_structp png_ptr;
+   png_infop info_ptr;
+   size_t i;
+
+   /* Case 1: depth-only user transform (depth=16, channels=0) on 8-bit RGB. */
+   {
+      png_byte in_row[32 * 3];
+      png_byte *in_rows[1];
+      png_byte out_row[32 * 6];
+      size_t rowbytes;
+
+      for (i = 0; i < sizeof in_row; i++)
+         in_row[i] = (png_byte)(i * 3 + 7);
+      in_rows[0] = in_row;
+
+      if (write_test_png(&buf, 32, 1, 8, PNG_COLOR_TYPE_RGB,
+          PNG_INTERLACE_NONE, in_rows) != 0)
+      {
+         fprintf(stderr, "pnggetset: failed writing RGB test PNG\n");
+         return 1;
+      }
+
+      png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+          NULL, NULL, NULL);
+      if (png_ptr == NULL)
+         return 1;
+      info_ptr = png_create_info_struct(png_ptr);
+      if (info_ptr == NULL)
+      {
+         png_destroy_read_struct(&png_ptr, NULL, NULL);
+         return 1;
+      }
+      if (setjmp(png_jmpbuf(png_ptr)))
+      {
+         fprintf(stderr,
+             "pnggetset: depth-only user transform (16, 0) failed\n");
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+
+      buf.pos = 0;
+      png_set_read_fn(png_ptr, &buf, mem_read);
+      png_read_info(png_ptr, info_ptr);
+      png_set_read_user_transform_fn(png_ptr, expand_8_to_16_cb);
+      png_set_user_transform_info(png_ptr, NULL, 16, 0);
+      png_read_update_info(png_ptr, info_ptr);
+
+      rowbytes = png_get_rowbytes(png_ptr, info_ptr);
+      if (rowbytes != sizeof out_row)
+      {
+         fprintf(stderr,
+             "pnggetset: depth-only rowbytes %lu != %lu\n",
+             (unsigned long)rowbytes, (unsigned long)sizeof out_row);
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+
+      png_read_row(png_ptr, out_row, NULL);
+      png_read_end(png_ptr, NULL);
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+
+      for (i = 0; i < sizeof in_row; i++)
+      {
+         if (out_row[i * 2] != in_row[i] || out_row[i * 2 + 1] != in_row[i])
+         {
+            fprintf(stderr, "pnggetset: depth-only output mismatch\n");
+            return 1;
+         }
+      }
+   }
+
+   /* Case 2: channels-only user transform (depth=0, channels=4) on 8-bit Gray.
+    */
+   {
+      png_byte in_row[32];
+      png_byte *in_rows[1];
+      png_byte out_row[32 * 4];
+      size_t rowbytes;
+
+      for (i = 0; i < sizeof in_row; i++)
+         in_row[i] = (png_byte)(i * 7 + 3);
+      in_rows[0] = in_row;
+
+      if (write_test_png(&buf, 32, 1, 8, PNG_COLOR_TYPE_GRAY,
+          PNG_INTERLACE_NONE, in_rows) != 0)
+      {
+         fprintf(stderr, "pnggetset: failed writing Gray test PNG\n");
+         return 1;
+      }
+
+      png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+          NULL, NULL, NULL);
+      if (png_ptr == NULL)
+         return 1;
+      info_ptr = png_create_info_struct(png_ptr);
+      if (info_ptr == NULL)
+      {
+         png_destroy_read_struct(&png_ptr, NULL, NULL);
+         return 1;
+      }
+      if (setjmp(png_jmpbuf(png_ptr)))
+      {
+         fprintf(stderr,
+             "pnggetset: channels-only user transform (0, 4) failed\n");
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+
+      buf.pos = 0;
+      png_set_read_fn(png_ptr, &buf, mem_read);
+      png_read_info(png_ptr, info_ptr);
+      png_set_read_user_transform_fn(png_ptr, expand_gray_to_rgba_cb);
+      png_set_user_transform_info(png_ptr, NULL, 0, 4);
+      png_read_update_info(png_ptr, info_ptr);
+
+      rowbytes = png_get_rowbytes(png_ptr, info_ptr);
+      if (rowbytes != sizeof out_row)
+      {
+         fprintf(stderr,
+             "pnggetset: channels-only rowbytes %lu != %lu\n",
+             (unsigned long)rowbytes, (unsigned long)sizeof out_row);
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+
+      png_read_row(png_ptr, out_row, NULL);
+      png_read_end(png_ptr, NULL);
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+
+      for (i = 0; i < sizeof in_row; i++)
+      {
+         png_byte g = in_row[i];
+         if (out_row[i * 4] != g || out_row[i * 4 + 1] != g ||
+             out_row[i * 4 + 2] != g || out_row[i * 4 + 3] != 255)
+         {
+            fprintf(stderr, "pnggetset: channels-only output mismatch\n");
+            return 1;
+         }
+      }
+   }
+
+#ifdef PNG_READ_GRAY_TO_RGB_SUPPORTED
+   /* Case 3: built-in gray-to-RGB plus depth-only user transform (16, 0). */
+   {
+      png_byte in_row[32];
+      png_byte *in_rows[1];
+      png_byte out_row[32 * 6];
+      size_t rowbytes;
+
+      for (i = 0; i < sizeof in_row; i++)
+         in_row[i] = (png_byte)(i * 5 + 11);
+      in_rows[0] = in_row;
+
+      if (write_test_png(&buf, 32, 1, 8, PNG_COLOR_TYPE_GRAY,
+          PNG_INTERLACE_NONE, in_rows) != 0)
+         return 1;
+
+      png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+          NULL, NULL, NULL);
+      if (png_ptr == NULL)
+         return 1;
+      info_ptr = png_create_info_struct(png_ptr);
+      if (info_ptr == NULL)
+      {
+         png_destroy_read_struct(&png_ptr, NULL, NULL);
+         return 1;
+      }
+      if (setjmp(png_jmpbuf(png_ptr)))
+      {
+         fprintf(stderr,
+             "pnggetset: gray_to_rgb + user transform (16, 0) failed\n");
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+
+      buf.pos = 0;
+      png_set_read_fn(png_ptr, &buf, mem_read);
+      png_read_info(png_ptr, info_ptr);
+      png_set_gray_to_rgb(png_ptr);
+      png_set_read_user_transform_fn(png_ptr, expand_8_to_16_cb);
+      png_set_user_transform_info(png_ptr, NULL, 16, 0);
+      png_read_update_info(png_ptr, info_ptr);
+
+      rowbytes = png_get_rowbytes(png_ptr, info_ptr);
+      if (rowbytes != sizeof out_row)
+      {
+         fprintf(stderr,
+             "pnggetset: gray_to_rgb + (16, 0) rowbytes %lu != %lu\n",
+             (unsigned long)rowbytes, (unsigned long)sizeof out_row);
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+
+      png_read_row(png_ptr, out_row, NULL);
+      png_read_end(png_ptr, NULL);
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+
+      for (i = 0; i < sizeof in_row; i++)
+      {
+         png_byte g = in_row[i];
+         size_t j;
+         for (j = 0; j < 6; j++)
+         {
+            if (out_row[i * 6 + j] != g)
+            {
+               fprintf(stderr,
+                   "pnggetset: gray_to_rgb + (16, 0) output mismatch\n");
+               return 1;
+            }
+         }
+      }
+   }
+
+#  if defined(PNG_READ_BACKGROUND_SUPPORTED) && \
+      defined(PNG_READ_QUANTIZE_SUPPORTED) && \
+      defined(PNG_READ_tRNS_SUPPORTED) && \
+      defined(PNG_WRITE_tRNS_SUPPORTED) && \
+      defined(PNG_FIXED_POINT_SUPPORTED)
+   /* Case 3b: 8-bit GRAY + tRNS + background(need_expand=1) + gray_to_rgb +
+    * quantize(full=1) + depth-only user transform (16, 0).  With
+    * PNG_BACKGROUND_IS_GRAY set, png_do_gray_to_rgb runs after png_do_quantize,
+    * so quantize is skipped on the grayscale row and the user transform
+    * receives 3-channel RGB (48 bpp after widening to 16-bit), not 1-channel
+    * palette data.
+    */
+   {
+      png_byte in_row[32];
+      png_byte out_row[32 * 6];
+      png_color_16 trans_color;
+      png_color_16 bg_color;
+      png_color qpal[4] = {
+         {   0,   0,   0 },
+         {  85,  85,  85 },
+         { 170, 170, 170 },
+         { 255, 255, 255 }
+      };
+
+      for (i = 0; i < sizeof in_row; i++)
+         in_row[i] = (png_byte)((i == 0) ? 0 : (i * 5 + 11));
+
+      memset(&trans_color, 0, sizeof trans_color);
+      trans_color.gray = 0;
+      memset(&bg_color, 0, sizeof bg_color);
+      bg_color.gray = 0x80;
+
+      /* Write an 8-bit GRAY PNG with tRNS into mem_buf. */
+      buf.len = 0;
+      buf.pos = 0;
+      png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+          NULL, NULL, NULL);
+      if (png_ptr == NULL)
+         return 1;
+      info_ptr = png_create_info_struct(png_ptr);
+      if (info_ptr == NULL)
+      {
+         png_destroy_write_struct(&png_ptr, NULL);
+         return 1;
+      }
+      if (setjmp(png_jmpbuf(png_ptr)))
+      {
+         png_destroy_write_struct(&png_ptr, &info_ptr);
+         return 1;
+      }
+      png_set_write_fn(png_ptr, &buf, mem_write, mem_flush);
+      png_set_IHDR(png_ptr, info_ptr, 32, 1, 8, PNG_COLOR_TYPE_GRAY,
+          PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+      png_set_tRNS(png_ptr, info_ptr, NULL, 1, &trans_color);
+      png_write_info(png_ptr, info_ptr);
+      png_write_row(png_ptr, in_row);
+      png_write_end(png_ptr, info_ptr);
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+
+      /* Read back with background + gray_to_rgb + quantize + user(16, 0). */
+      png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+          NULL, NULL, NULL);
+      if (png_ptr == NULL)
+         return 1;
+      info_ptr = png_create_info_struct(png_ptr);
+      if (info_ptr == NULL)
+      {
+         png_destroy_read_struct(&png_ptr, NULL, NULL);
+         return 1;
+      }
+      if (setjmp(png_jmpbuf(png_ptr)))
+      {
+         fprintf(stderr,
+             "pnggetset: gray+tRNS+bg+gray_to_rgb+quantize+(16, 0) failed\n");
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+
+      buf.pos = 0;
+      png_set_read_fn(png_ptr, &buf, mem_read);
+      png_read_info(png_ptr, info_ptr);
+      png_set_background_fixed(png_ptr, &bg_color,
+          PNG_BACKGROUND_GAMMA_SCREEN, 1, PNG_FP_1);
+      png_set_gray_to_rgb(png_ptr);
+      png_set_quantize(png_ptr, qpal, 4, 4, NULL, 1);
+      png_set_read_user_transform_fn(png_ptr, expand_8_to_16_cb);
+      png_set_user_transform_info(png_ptr, NULL, 16, 0);
+      png_start_read_image(png_ptr);
+      png_read_row(png_ptr, out_row, NULL);
+      png_read_end(png_ptr, NULL);
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+
+      for (i = 0; i < sizeof in_row; i++)
+      {
+         png_byte expected = (png_byte)((i == 0) ? 0x80 : in_row[i]);
+         size_t j;
+         for (j = 0; j < 6; j++)
+         {
+            if (out_row[i * 6 + j] != expected)
+            {
+               fprintf(stderr,
+                   "pnggetset: gray+tRNS+bg+gray_to_rgb+quantize+(16, 0) "
+                   "mismatch at pixel %lu\n", (unsigned long)i);
+               return 1;
+            }
+         }
+      }
+   }
+#  endif /* READ_BACKGROUND && READ_QUANTIZE && READ_tRNS && WRITE_tRNS && FIXED_POINT */
+#endif /* READ_GRAY_TO_RGB */
+
+#if defined(PNG_READ_INTERLACING_SUPPORTED) && \
+    defined(PNG_WRITE_INTERLACING_SUPPORTED)
+   /* Case 4: interlaced PNG with user transform pixel_depth > 64 (16*5 = 80).
+    */
+   {
+      png_byte in_img[8][8 * 3];
+      png_byte *in_rows[8];
+      png_byte out_img[8][8 * 10];
+      png_byte *out_rows[8];
+      size_t y, x;
+      size_t rowbytes;
+
+      for (y = 0; y < 8; y++)
+      {
+         in_rows[y] = in_img[y];
+         out_rows[y] = out_img[y];
+         for (x = 0; x < 8; x++)
+         {
+            in_img[y][x * 3 + 0] = (png_byte)(y * 16 + x);
+            in_img[y][x * 3 + 1] = (png_byte)(y * 8 + x * 3);
+            in_img[y][x * 3 + 2] = (png_byte)(255 - y * 10 - x * 5);
+         }
+      }
+
+      if (write_test_png(&buf, 8, 8, 8, PNG_COLOR_TYPE_RGB,
+          PNG_INTERLACE_ADAM7, in_rows) != 0)
+      {
+         fprintf(stderr, "pnggetset: failed writing interlaced test PNG\n");
+         return 1;
+      }
+
+      png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+          NULL, NULL, NULL);
+      if (png_ptr == NULL)
+         return 1;
+      info_ptr = png_create_info_struct(png_ptr);
+      if (info_ptr == NULL)
+      {
+         png_destroy_read_struct(&png_ptr, NULL, NULL);
+         return 1;
+      }
+      if (setjmp(png_jmpbuf(png_ptr)))
+      {
+         fprintf(stderr,
+             "pnggetset: interlaced user transform (16, 5) failed\n");
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+
+      buf.pos = 0;
+      png_set_read_fn(png_ptr, &buf, mem_read);
+      png_read_info(png_ptr, info_ptr);
+      png_set_read_user_transform_fn(png_ptr, expand_rgb8_to_5ch16_cb);
+      png_set_user_transform_info(png_ptr, NULL, 16, 5);
+      (void)png_set_interlace_handling(png_ptr);
+      png_read_update_info(png_ptr, info_ptr);
+
+      rowbytes = png_get_rowbytes(png_ptr, info_ptr);
+      if (rowbytes != 8 * 10)
+      {
+         fprintf(stderr,
+             "pnggetset: interlaced (16, 5) rowbytes %lu != 80\n",
+             (unsigned long)rowbytes);
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+
+      png_read_image(png_ptr, out_rows);
+      png_read_end(png_ptr, NULL);
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+
+      for (y = 0; y < 8; y++)
+      {
+         for (x = 0; x < 8; x++)
+         {
+            png_byte r = in_img[y][x * 3 + 0];
+            png_byte g = in_img[y][x * 3 + 1];
+            png_byte b = in_img[y][x * 3 + 2];
+            const png_byte *p = &out_img[y][x * 10];
+
+            if (p[0] != r || p[1] != r || p[2] != g || p[3] != g ||
+                p[4] != b || p[5] != b || p[6] != 0xff || p[7] != 0xff ||
+                p[8] != (png_byte)(r ^ g ^ b) || p[9] != 0x5a)
+            {
+               fprintf(stderr,
+                   "pnggetset: interlaced (16, 5) output mismatch at (%lu,%lu)\n",
+                   (unsigned long)x, (unsigned long)y);
+               return 1;
+            }
+         }
+      }
+   }
+#endif /* READ_INTERLACING && WRITE_INTERLACING */
+
+   /* Case 5: overflowing user transform pixel_depth (> 255) must be rejected
+    * instead of silently truncating in png_byte.
+    */
+   {
+      static const int overflow_channels[] = { 16, 17 };
+      png_byte in_row[4 * 3];
+      png_byte *in_rows[1];
+      size_t k;
+
+      memset(in_row, 0x42, sizeof in_row);
+      in_rows[0] = in_row;
+
+      if (write_test_png(&buf, 4, 1, 8, PNG_COLOR_TYPE_RGB,
+          PNG_INTERLACE_NONE, in_rows) != 0)
+         return 1;
+
+      for (k = 0; k < sizeof overflow_channels / sizeof overflow_channels[0];
+           k++)
+      {
+         int errored = 0;
+
+         png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+             NULL, user_transform_quiet_error, NULL);
+         if (png_ptr == NULL)
+            return 1;
+         info_ptr = png_create_info_struct(png_ptr);
+         if (info_ptr == NULL)
+         {
+            png_destroy_read_struct(&png_ptr, NULL, NULL);
+            return 1;
+         }
+
+         if (setjmp(png_jmpbuf(png_ptr)))
+            errored = 1;
+         else
+         {
+            buf.pos = 0;
+            png_set_read_fn(png_ptr, &buf, mem_read);
+            png_read_info(png_ptr, info_ptr);
+            png_set_read_user_transform_fn(png_ptr, expand_8_to_16_cb);
+            png_set_user_transform_info(png_ptr, NULL, 16,
+                overflow_channels[k]);
+            png_read_update_info(png_ptr, info_ptr);
+         }
+
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+
+         if (!errored)
+         {
+            fprintf(stderr,
+                "pnggetset: pixel_depth 16*%d (> 255) was not rejected\n",
+                overflow_channels[k]);
+            return 1;
+         }
+      }
+
+      /* Also verify callback-driven row_info pixel_depth overflow (> 255)
+       * is rejected in png_do_read_transformations rather than truncating.
+       */
+      {
+         int errored = 0;
+         png_byte out_row[4 * 3];
+
+         png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+             NULL, user_transform_quiet_error, NULL);
+         if (png_ptr == NULL)
+            return 1;
+         info_ptr = png_create_info_struct(png_ptr);
+         if (info_ptr == NULL)
+         {
+            png_destroy_read_struct(&png_ptr, NULL, NULL);
+            return 1;
+         }
+
+         if (setjmp(png_jmpbuf(png_ptr)))
+            errored = 1;
+         else
+         {
+            buf.pos = 0;
+            png_set_read_fn(png_ptr, &buf, mem_read);
+            png_read_info(png_ptr, info_ptr);
+            png_set_read_user_transform_fn(png_ptr, overflow_row_info_cb);
+            png_read_update_info(png_ptr, info_ptr);
+            png_read_row(png_ptr, out_row, NULL);
+         }
+
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+
+         if (!errored)
+         {
+            fprintf(stderr,
+                "pnggetset: callback row_info pixel_depth 16*17 was not rejected\n");
+            return 1;
+         }
+      }
+   }
+
+#ifdef PNG_PROGRESSIVE_READ_SUPPORTED
+   /* Case 6: progressive reader with depth-only (16, 0) and interlaced
+    * pixel_depth > 64 (16, 5).
+    */
+   {
+      png_byte in_row[32 * 3];
+      png_byte *in_rows[1];
+      png_byte out_row[32 * 6];
+      prog_user_ctx ctx;
+
+      for (i = 0; i < sizeof in_row; i++)
+         in_row[i] = (png_byte)(i * 3 + 7);
+      in_rows[0] = in_row;
+
+      if (write_test_png(&buf, 32, 1, 8, PNG_COLOR_TYPE_RGB,
+          PNG_INTERLACE_NONE, in_rows) != 0)
+         return 1;
+
+      memset(&ctx, 0, sizeof ctx);
+      ctx.rows[0] = out_row;
+      ctx.depth = 16;
+      ctx.channels = 0;
+      ctx.transform_fn = expand_8_to_16_cb;
+      ctx.interlace = 0;
+
+      png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+          NULL, NULL, NULL);
+      if (png_ptr == NULL)
+         return 1;
+      info_ptr = png_create_info_struct(png_ptr);
+      if (info_ptr == NULL)
+      {
+         png_destroy_read_struct(&png_ptr, NULL, NULL);
+         return 1;
+      }
+      if (setjmp(png_jmpbuf(png_ptr)))
+      {
+         fprintf(stderr,
+             "pnggetset: progressive depth-only (16, 0) failed\n");
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+
+      png_set_progressive_read_fn(png_ptr, &ctx, prog_user_info_cb,
+          prog_user_row_cb, prog_user_end_cb);
+      png_process_data(png_ptr, info_ptr, buf.data, buf.len);
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+
+      if (!ctx.end_seen)
+         return 1;
+      for (i = 0; i < sizeof in_row; i++)
+      {
+         if (out_row[i * 2] != in_row[i] || out_row[i * 2 + 1] != in_row[i])
+         {
+            fprintf(stderr, "pnggetset: progressive (16, 0) mismatch\n");
+            return 1;
+         }
+      }
+   }
+
+#  if defined(PNG_READ_INTERLACING_SUPPORTED) && \
+      defined(PNG_WRITE_INTERLACING_SUPPORTED)
+   {
+      png_byte in_img[8][8 * 3];
+      png_byte *in_rows[8];
+      png_byte out_img[8][8 * 10];
+      prog_user_ctx ctx;
+      size_t y, x;
+
+      memset(&ctx, 0, sizeof ctx);
+      for (y = 0; y < 8; y++)
+      {
+         in_rows[y] = in_img[y];
+         ctx.rows[y] = out_img[y];
+         for (x = 0; x < 8; x++)
+         {
+            in_img[y][x * 3 + 0] = (png_byte)(y * 16 + x);
+            in_img[y][x * 3 + 1] = (png_byte)(y * 8 + x * 3);
+            in_img[y][x * 3 + 2] = (png_byte)(255 - y * 10 - x * 5);
+         }
+      }
+
+      if (write_test_png(&buf, 8, 8, 8, PNG_COLOR_TYPE_RGB,
+          PNG_INTERLACE_ADAM7, in_rows) != 0)
+         return 1;
+
+      ctx.depth = 16;
+      ctx.channels = 5;
+      ctx.transform_fn = expand_rgb8_to_5ch16_cb;
+      ctx.interlace = 1;
+
+      png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+          NULL, NULL, NULL);
+      if (png_ptr == NULL)
+         return 1;
+      info_ptr = png_create_info_struct(png_ptr);
+      if (info_ptr == NULL)
+      {
+         png_destroy_read_struct(&png_ptr, NULL, NULL);
+         return 1;
+      }
+      if (setjmp(png_jmpbuf(png_ptr)))
+      {
+         fprintf(stderr,
+             "pnggetset: progressive interlaced (16, 5) failed\n");
+         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+         return 1;
+      }
+
+      png_set_progressive_read_fn(png_ptr, &ctx, prog_user_info_cb,
+          prog_user_row_cb, prog_user_end_cb);
+      png_process_data(png_ptr, info_ptr, buf.data, buf.len);
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+
+      if (!ctx.end_seen)
+         return 1;
+      for (y = 0; y < 8; y++)
+      {
+         for (x = 0; x < 8; x++)
+         {
+            png_byte r = in_img[y][x * 3 + 0];
+            png_byte g = in_img[y][x * 3 + 1];
+            png_byte b = in_img[y][x * 3 + 2];
+            const png_byte *p = &out_img[y][x * 10];
+
+            if (p[0] != r || p[1] != r || p[2] != g || p[3] != g ||
+                p[4] != b || p[5] != b || p[6] != 0xff || p[7] != 0xff ||
+                p[8] != (png_byte)(r ^ g ^ b) || p[9] != 0x5a)
+            {
+               fprintf(stderr,
+                   "pnggetset: progressive interlaced (16, 5) mismatch\n");
+               return 1;
+            }
+         }
+      }
+   }
+#  endif /* READ_INTERLACING && WRITE_INTERLACING */
+#endif /* PROGRESSIVE_READ */
+
+   return 0;
+}
+#endif /* READ_USER_TRANSFORM && USER_TRANSFORM_PTR && SEQUENTIAL_READ && WRITE */
+
 int
 main(void)
 {
@@ -999,6 +1838,21 @@ main(void)
    printf("Testing png_set_quantize argument checks... ");
    fflush(stdout);
    if (test_quantize_arguments() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#if defined(PNG_READ_USER_TRANSFORM_SUPPORTED) && \
+    defined(PNG_USER_TRANSFORM_PTR_SUPPORTED) && \
+    defined(PNG_SEQUENTIAL_READ_SUPPORTED) && \
+    defined(PNG_WRITE_SUPPORTED)
+   printf("Testing read user transform row sizing... ");
+   fflush(stdout);
+   if (test_read_user_transform_row_sizing() != 0)
    {
       printf("FAIL\n");
       result = 1;
