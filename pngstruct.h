@@ -176,6 +176,10 @@ struct png_struct_def
                                * big_row_buf; while writing it is separately
                                * allocated.
                                */
+   size_t row_buf_size;       /* usable bytes at row_buf, set when the row
+                               * buffers are allocated; every row written
+                               * through row_buf must fit
+                               */
 #ifdef PNG_WRITE_FILTER_SUPPORTED
    png_byte *try_row;    /* buffer to save trial row when filtering */
    png_byte *tst_row;    /* buffer to save best trial row when filtering */

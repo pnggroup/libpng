@@ -393,6 +393,13 @@ png_read_row(png_struct *png_ptr, png_byte *row, png_byte *dsp_row)
    if ((png_ptr->flags & PNG_FLAG_ROW_INIT) == 0)
       png_read_start_row(png_ptr);
 
+   /* The row buffer must hold the widest row this pass can produce, plus the
+    * filter byte: the interlace expansion writes the full-width row back into
+    * it.  row_buf_size is the size it was allocated with.
+    */
+   if (png_ptr->rowbytes + 1 > png_ptr->row_buf_size)
+      png_error(png_ptr, "Row buffer too small for this image");
+
    /* 1.5.6: row_info moved out of png_struct to a local here. */
    row_info.width = png_ptr->iwidth; /* NOTE: width of current interlaced row */
    row_info.color_type = png_ptr->color_type;

@@ -897,6 +897,9 @@ png_write_row(png_struct *png_ptr, const png_byte *row)
    png_debug1(3, "row_info->rowbytes = %lu", (unsigned long)row_info.rowbytes);
 
    /* Copy user's row into buffer, leaving room for filter byte. */
+   if (row_info.rowbytes + 1 > png_ptr->row_buf_size)
+      png_error(png_ptr, "Row buffer too small for this image");
+
    memcpy(png_ptr->row_buf + 1, row, row_info.rowbytes);
 
 #ifdef PNG_WRITE_INTERLACING_SUPPORTED
@@ -952,6 +955,10 @@ png_write_row(png_struct *png_ptr, const png_byte *row)
        png_ptr->num_palette_max >= 0)
       png_do_check_palette_indexes(png_ptr, &row_info);
 #endif
+
+   /* The transformed row is filtered in place, after the filter byte. */
+   if (row_info.rowbytes + 1 > png_ptr->row_buf_size)
+      png_error(png_ptr, "Row buffer too small for this image");
 
    /* Find a filter if necessary, filter the row and write it out. */
    png_write_find_filter(png_ptr, &row_info);
