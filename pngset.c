@@ -492,6 +492,9 @@ png_set_pCAL(const png_struct *png_ptr, png_info *info_ptr,
     const char *purpose, png_int_32 X0, png_int_32 X1, int type,
     int nparams, const char *units, char **params)
 {
+   char *new_purpose = NULL;
+   char *new_units = NULL;
+   char **new_params = NULL;
    size_t length;
    int i;
 
@@ -500,10 +503,6 @@ png_set_pCAL(const png_struct *png_ptr, png_info *info_ptr,
    if (png_ptr == NULL || info_ptr == NULL || purpose == NULL || units == NULL
        || (nparams > 0 && params == NULL))
       return;
-
-   length = strlen(purpose) + 1;
-   png_debug1(3, "allocating purpose for info (%lu bytes)",
-       (unsigned long)length);
 
    /* TODO: validate format of calibration name and unit name */
 
@@ -534,52 +533,52 @@ png_set_pCAL(const png_struct *png_ptr, png_info *info_ptr,
       }
    }
 
-   info_ptr->pcal_purpose = png_voidcast(char *,
-       png_malloc_warn(png_ptr, length));
+   /* Allocate the complete new value before replacing the old one: a failure
+    * below must leave the previous pCAL value intact and consistent, since it
+    * is all that png_free_data() will see when the info struct is destroyed.
+    */
+   length = strlen(purpose) + 1;
+   png_debug1(3, "allocating purpose for info (%lu bytes)",
+       (unsigned long)length);
 
-   if (info_ptr->pcal_purpose == NULL)
+   new_purpose = png_voidcast(char *, png_malloc_warn(png_ptr, length));
+
+   if (new_purpose == NULL)
    {
       png_chunk_report(png_ptr, "Insufficient memory for pCAL purpose",
             PNG_CHUNK_WRITE_ERROR);
       return;
    }
 
-   memcpy(info_ptr->pcal_purpose, purpose, length);
-
-   info_ptr->free_me |= PNG_FREE_PCAL;
-
-   png_debug(3, "storing X0, X1, type, and nparams in info");
-   info_ptr->pcal_X0 = X0;
-   info_ptr->pcal_X1 = X1;
-   info_ptr->pcal_type = (png_byte)type;
-   info_ptr->pcal_nparams = (png_byte)nparams;
+   memcpy(new_purpose, purpose, length);
 
    length = strlen(units) + 1;
    png_debug1(3, "allocating units for info (%lu bytes)",
        (unsigned long)length);
 
-   info_ptr->pcal_units = png_voidcast(char *,
-       png_malloc_warn(png_ptr, length));
+   new_units = png_voidcast(char *, png_malloc_warn(png_ptr, length));
 
-   if (info_ptr->pcal_units == NULL)
+   if (new_units == NULL)
    {
+      png_free(png_ptr, new_purpose);
       png_warning(png_ptr, "Insufficient memory for pCAL units");
       return;
    }
 
-   memcpy(info_ptr->pcal_units, units, length);
+   memcpy(new_units, units, length);
 
-   info_ptr->pcal_params = png_voidcast(char **, png_malloc_warn(png_ptr,
+   new_params = png_voidcast(char **, png_malloc_warn(png_ptr,
        (size_t)(((unsigned int)nparams + 1) * (sizeof (char *)))));
 
-   if (info_ptr->pcal_params == NULL)
+   if (new_params == NULL)
    {
+      png_free(png_ptr, new_units);
+      png_free(png_ptr, new_purpose);
       png_warning(png_ptr, "Insufficient memory for pCAL params");
       return;
    }
 
-   memset(info_ptr->pcal_params, 0, ((unsigned int)nparams + 1) *
-       (sizeof (char *)));
+   memset(new_params, 0, ((unsigned int)nparams + 1) * (sizeof (char *)));
 
    for (i = 0; i < nparams; i++)
    {
@@ -587,17 +586,46 @@ png_set_pCAL(const png_struct *png_ptr, png_info *info_ptr,
       png_debug2(3, "allocating parameter %d for info (%lu bytes)", i,
           (unsigned long)length);
 
-      info_ptr->pcal_params[i] = (char *)png_malloc_warn(png_ptr, length);
+      new_params[i] = (char *)png_malloc_warn(png_ptr, length);
 
-      if (info_ptr->pcal_params[i] == NULL)
+      if (new_params[i] == NULL)
       {
+         while (i-- > 0)
+            png_free(png_ptr, new_params[i]);
+
+         png_free(png_ptr, new_params);
+         png_free(png_ptr, new_units);
+         png_free(png_ptr, new_purpose);
          png_warning(png_ptr, "Insufficient memory for pCAL parameter");
          return;
       }
 
-      memcpy(info_ptr->pcal_params[i], params[i], length);
+      memcpy(new_params[i], params[i], length);
    }
 
+   /* Replace the old value.  The old strings belong to libpng only when
+    * PNG_FREE_PCAL was set, and they are indexed by the count stored with
+    * them, not by the new one.
+    */
+   if ((info_ptr->free_me & PNG_FREE_PCAL) != 0)
+   {
+      for (i = 0; i < info_ptr->pcal_nparams; i++)
+         png_free(png_ptr, info_ptr->pcal_params[i]);
+
+      png_free(png_ptr, info_ptr->pcal_params);
+      png_free(png_ptr, info_ptr->pcal_units);
+      png_free(png_ptr, info_ptr->pcal_purpose);
+   }
+
+   info_ptr->pcal_purpose = new_purpose;
+   info_ptr->pcal_units = new_units;
+   info_ptr->pcal_params = new_params;
+   info_ptr->pcal_X0 = X0;
+   info_ptr->pcal_X1 = X1;
+   info_ptr->pcal_type = (png_byte)type;
+   info_ptr->pcal_nparams = (png_byte)nparams;
+
+   info_ptr->free_me |= PNG_FREE_PCAL;
    info_ptr->valid |= PNG_INFO_pCAL;
 }
 #endif
