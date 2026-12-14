@@ -756,6 +756,18 @@
     ((size_t)(width) * (((size_t)(pixel_bits)) >> 3)) : \
     (( ((size_t)(width) * ((size_t)(pixel_bits))) + 7) >> 3) )
 
+/* Checked size arithmetic used for row and buffer sizes.  Each helper returns
+ * 0 instead of a wrapped value on overflow, so callers can png_error; a return
+ * of 0 is always an error because a PNG row has at least one byte.  These are
+ * the checked equivalents of PNG_ROWBYTES and of plain size_t arithmetic.
+ */
+PNG_INTERNAL_FUNCTION(size_t, png_size_add,
+   (size_t a, size_t b), PNG_EMPTY);
+PNG_INTERNAL_FUNCTION(size_t, png_size_mul,
+   (size_t a, size_t b), PNG_EMPTY);
+PNG_INTERNAL_FUNCTION(size_t, png_size_rowbytes,
+   (size_t pixel_bits, size_t width), PNG_EMPTY);
+
 /* This returns the number of trailing bits in the last byte of a row, 0 if the
  * last byte is completely full of pixels.  It is, in principle, (pixel_bits x
  * width) % 8, but that would overflow for large 'width'.  The second macro is
