@@ -2334,6 +2334,13 @@ png_handle_tIME(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    if ((png_ptr->mode & PNG_HAVE_IDAT) != 0)
       png_ptr->mode |= PNG_AFTER_IDAT;
 
+   if (length != 7)
+   {
+      png_crc_finish(png_ptr, length);
+      png_chunk_benign_error(png_ptr, "invalid");
+      return handled_error;
+   }
+
    png_crc_read(png_ptr, buf, 7);
 
    if (png_crc_finish(png_ptr, 0) != 0)
@@ -2348,7 +2355,6 @@ png_handle_tIME(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 
    png_set_tIME(png_ptr, info_ptr, &mod_time);
    return handled_ok;
-   PNG_UNUSED(length)
 }
 #else
 #  define png_handle_tIME NULL
