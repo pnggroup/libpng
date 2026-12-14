@@ -120,7 +120,11 @@ png_zalloc,(voidpf png_ptr, uInt items, uInt size),
    }
 
    num_bytes *= items;
-   return png_malloc_warn(png_voidcast(png_struct *, png_ptr), num_bytes);
+   /* This has always had a calloc-style interface (see the comment in #692):
+    * zlib may read window bytes that were never written, so hand it zeroed
+    * memory instead of whatever the allocator returned.
+    */
+   return png_calloc(png_voidcast(png_struct *, png_ptr), num_bytes);
 }
 
 /* Function to free memory for zlib */
