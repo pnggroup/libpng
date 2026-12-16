@@ -1957,6 +1957,43 @@ png_set_rgb_coefficients(png_structrp png_ptr)
 }
 #endif /* READ_RGB_TO_GRAY */
 
+/* Checked size arithmetic for row and buffer sizes; see pngpriv.h.  A
+ * return value of 0 always means overflow.
+ */
+size_t /* PRIVATE */
+png_size_add(size_t a, size_t b)
+{
+   if (b > PNG_SIZE_MAX - a)
+      return 0;
+
+   return a + b;
+}
+
+size_t /* PRIVATE */
+png_size_mul(size_t a, size_t b)
+{
+   if (a != 0 && b > PNG_SIZE_MAX / a)
+      return 0;
+
+   return a * b;
+}
+
+size_t /* PRIVATE */
+png_size_rowbytes(size_t pixel_bits, size_t width)
+{
+   if (pixel_bits >= 8)
+      return png_size_mul(width, pixel_bits >> 3);
+
+   {
+      size_t bits = png_size_mul(width, pixel_bits);
+
+      if (bits == 0)
+         return 0;
+
+      return png_size_add(bits, 7) >> 3;
+   }
+}
+
 void /* PRIVATE */
 png_check_IHDR(png_const_structrp png_ptr,
     png_uint_32 width, png_uint_32 height, int bit_depth,

@@ -618,6 +618,12 @@ png_push_process_row(png_structrp png_ptr)
    /* 1.5.6: row_info moved out of png_struct to a local here. */
    png_row_info row_info;
 
+   /* See png_read_row: the buffer must fit the widest row of this pass plus
+    * the filter byte.
+    */
+   if (png_ptr->rowbytes + 1 > png_ptr->row_buf_size)
+      png_error(png_ptr, "Row buffer too small for this image");
+
    row_info.width = png_ptr->iwidth; /* NOTE: width of current interlaced row */
    row_info.color_type = png_ptr->color_type;
    row_info.bit_depth = png_ptr->bit_depth;

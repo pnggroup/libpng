@@ -1938,7 +1938,13 @@ png_write_start_row(png_structrp png_ptr)
    png_debug(1, "in png_write_start_row");
 
    usr_pixel_depth = png_ptr->usr_channels * png_ptr->usr_bit_depth;
-   buf_size = PNG_ROWBYTES(usr_pixel_depth, png_ptr->width) + 1;
+   buf_size = png_size_add(
+       png_size_rowbytes((size_t)usr_pixel_depth, png_ptr->width), 1);
+
+   if (buf_size == 0)
+      png_error(png_ptr, "Row has too many bytes to allocate in memory");
+
+   png_ptr->row_buf_size = buf_size;
 
    /* 1.5.6: added to allow checking in the row write code. */
    png_ptr->transformed_pixel_depth = png_ptr->pixel_depth;

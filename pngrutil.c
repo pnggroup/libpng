@@ -4593,17 +4593,33 @@ defined(PNG_USER_TRANSFORM_PTR_SUPPORTED)
    /* Align the width on the next larger 8 pixels.  Mainly used
     * for interlacing
     */
-   row_bytes = ((png_ptr->width + 7) & ~((png_uint_32)7));
-   /* Calculate the maximum bytes needed, adding a byte and a pixel
-    * for safety's sake
-    */
-   row_bytes = PNG_ROWBYTES(max_pixel_depth, row_bytes) +
-       1 + ((max_pixel_depth + 7) >> 3U);
+   {
+      /* Width in pixels rounded up to a multiple of 8, then the maximum
+       * bytes needed for that many pixels, adding a byte and a pixel for
+       * safety's sake.  Every step is checked: a wrapped size here would
+       * allocate a buffer smaller than the rows written into it.
+       */
+      size_t row_width = png_size_add(png_ptr->width, 7);
+      size_t row_size;
+
+      if (row_width == 0)
+         png_error(png_ptr, "Row has too many bytes to allocate in memory");
+
+      row_size = png_size_rowbytes(max_pixel_depth, row_width & ~(size_t)7);
+      row_size = png_size_add(row_size, 1 + ((max_pixel_depth + 7) >> 3U));
+
+      if (row_size == 0 || png_size_add(row_size, 48) == 0)
+         png_error(png_ptr, "Row has too many bytes to allocate in memory");
+
+      row_bytes = row_size;
+   }
 
 #ifdef PNG_MAX_MALLOC_64K
    if (row_bytes > (png_uint_32)65536L)
       png_error(png_ptr, "This image requires a row greater than 64KB");
 #endif
+
+   png_ptr->row_buf_size = row_bytes;
 
    if (row_bytes + 48 > png_ptr->old_big_row_buf_size)
    {
