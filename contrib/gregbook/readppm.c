@@ -104,12 +104,18 @@ int readpng_init(FILE *infile, ulg *pWidth, ulg *pHeight)
     }
 
     do {
-        fgets(ppmline, 256, infile);
+        if (fgets(ppmline, 256, infile) == NULL) {
+            fprintf(stderr, "ERROR:  unexpected end of PPM header\n");
+            return 1;
+        }
     } while (ppmline[0] == '#');
     sscanf(ppmline, "%lu %lu", &width, &height);
 
     do {
-        fgets(ppmline, 256, infile);
+        if (fgets(ppmline, 256, infile) == NULL) {
+            fprintf(stderr, "ERROR:  unexpected end of PPM header\n");
+            return 1;
+        }
     } while (ppmline[0] == '#');
     sscanf(ppmline, "%d", &maxval);
     if (maxval != 255) {
