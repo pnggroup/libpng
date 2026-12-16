@@ -773,6 +773,143 @@ test_plte_palette_sync(void)
    return 0;
 }
 
+#ifdef PNG_READ_QUANTIZE_SUPPORTED
+/* Test: png_set_quantize rejects palette arguments outside its limits. */
+#define QUANTIZE_NCOLORS 300
+
+static const struct
+{
+   int num_palette;
+   int maximum_colors;
+   int use_histogram;
+   int full_quantize;
+   int rejected;
+} quantize_cases[] =
+{
+   /* Valid, including a maximum above 256, which skips the reduction. */
+   {   1,   1, 0, 1, 0 },
+   { 256, 256, 0, 0, 0 },
+   { 200, 100, 1, 0, 0 },
+   { 200, 100, 0, 1, 0 },
+   {  10, 300, 0, 0, 0 },
+   /* Palette length outside [1, 256]. */
+   {   0,  10, 0, 1, 1 },
+   {  -1,  10, 0, 0, 1 },
+   { 257, 257, 0, 0, 1 },
+   { 300, 300, 0, 1, 1 },
+   { 300, 200, 1, 0, 1 },
+   /* Maximum below 1. */
+   {  10,   0, 1, 1, 1 },
+   {  10,  -1, 1, 0, 1 }
+};
+
+static png_color quantize_palette[QUANTIZE_NCOLORS];
+static png_uint_16 quantize_histogram[QUANTIZE_NCOLORS];
+static int quantize_warnings;
+
+static void PNGCBAPI
+quantize_error(png_structp png_ptr, png_const_charp message)
+{
+   (void)message;
+   png_longjmp(png_ptr, 1);
+}
+
+static void PNGCBAPI
+quantize_warning(png_structp png_ptr, png_const_charp message)
+{
+   (void)png_ptr;
+   (void)message;
+   ++quantize_warnings;
+}
+
+/* Return 1 if png_set_quantize rejects the arguments of the given case,
+ * with an error, or with a warning in benign-errors mode; return 0 if it
+ * accepts them, and -1 if the case cannot run.
+ */
+static int
+quantize_rejects(int index, int benign)
+{
+   png_structp png_ptr;
+   int i;
+
+   for (i = 0; i < QUANTIZE_NCOLORS; i++)
+   {
+      quantize_palette[i].red = (png_byte)i;
+      quantize_palette[i].green = (png_byte)(i * 7);
+      quantize_palette[i].blue = (png_byte)(i * 13);
+      quantize_histogram[i] = (png_uint_16)(i + 1);
+   }
+
+   png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+       NULL, quantize_error, quantize_warning);
+   if (png_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_read_struct failed\n");
+      return -1;
+   }
+
+#ifdef PNG_BENIGN_ERRORS_SUPPORTED
+   png_set_benign_errors(png_ptr, benign);
+#else
+   (void)benign;
+#endif
+   quantize_warnings = 0;
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+
+   png_set_quantize(png_ptr, quantize_palette,
+       quantize_cases[index].num_palette,
+       quantize_cases[index].maximum_colors,
+       quantize_cases[index].use_histogram != 0 ? quantize_histogram : NULL,
+       quantize_cases[index].full_quantize);
+   png_destroy_read_struct(&png_ptr, NULL, NULL);
+
+   return quantize_warnings != 0;
+}
+
+static int
+test_quantize_arguments(void)
+{
+   int index;
+   int benign;
+   int result = 0;
+
+   for (index = 0;
+        index < (int)(sizeof quantize_cases / sizeof quantize_cases[0]);
+        index++)
+   {
+      for (benign = 0; benign <= 1; benign++)
+      {
+         int rejected = quantize_rejects(index, benign);
+
+         if (rejected < 0)
+            return 1;
+
+         if (rejected != quantize_cases[index].rejected)
+         {
+            fprintf(stderr,
+                "pnggetset: png_set_quantize(%d, %d, %s, %d) %s%s\n",
+                quantize_cases[index].num_palette,
+                quantize_cases[index].maximum_colors,
+                quantize_cases[index].use_histogram != 0 ?
+                    "histogram" : "NULL",
+                quantize_cases[index].full_quantize,
+                rejected != 0 ? "rejected valid arguments" :
+                    "accepted invalid arguments",
+                benign != 0 ? " in benign-errors mode" : "");
+            result = 1;
+         }
+      }
+   }
+
+   return result;
+}
+#endif /* PNG_READ_QUANTIZE_SUPPORTED */
+
 int
 main(void)
 {
@@ -857,6 +994,18 @@ main(void)
    }
    else
       printf("PASS\n");
+
+#ifdef PNG_READ_QUANTIZE_SUPPORTED
+   printf("Testing png_set_quantize argument checks... ");
+   fflush(stdout);
+   if (test_quantize_arguments() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
 
    return result;
 }
