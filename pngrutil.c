@@ -1744,8 +1744,9 @@ png_handle_tRNS(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
       return handled_error;
    }
 
-   png_set_tRNS(png_ptr, info_ptr, readbuf, png_ptr->num_trans,
-       &(png_ptr->trans_color));
+   png_set_tRNS(png_ptr, info_ptr,
+       png_ptr->color_type == PNG_COLOR_TYPE_PALETTE ? readbuf : NULL,
+       png_ptr->num_trans, &(png_ptr->trans_color));
    return handled_ok;
 }
 #else
