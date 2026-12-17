@@ -961,6 +961,25 @@ png_set_text_2(const png_struct *png_ptr, png_info *info_ptr,
    if (png_ptr == NULL || info_ptr == NULL || num_text <= 0 || text_ptr == NULL)
       return 0;
 
+   /* Validate entries before reallocating info_ptr->text so that a
+    * png_chunk_report() error cannot leak old_text.
+    */
+   for (i = 0; i < num_text; i++)
+   {
+      if (text_ptr[i].key == NULL)
+         continue;
+
+      if (text_ptr[i].compression < PNG_TEXT_COMPRESSION_NONE ||
+          text_ptr[i].compression >= PNG_TEXT_COMPRESSION_LAST)
+         png_chunk_report(png_ptr, "text compression mode is out of range",
+             PNG_CHUNK_WRITE_ERROR);
+#  ifndef PNG_iTXt_SUPPORTED
+      else if (text_ptr[i].compression > 0)
+         png_chunk_report(png_ptr, "iTXt chunk not supported",
+             PNG_CHUNK_WRITE_ERROR);
+#  endif
+   }
+
    /* Make sure we have enough space in the "text" array in info_struct
     * to hold all of the incoming text_ptr objects.  This compare can't overflow
     * because max_text >= num_text (anyway, subtract of two positive integers
@@ -1025,11 +1044,7 @@ png_set_text_2(const png_struct *png_ptr, png_info *info_ptr,
 
       if (text_ptr[i].compression < PNG_TEXT_COMPRESSION_NONE ||
           text_ptr[i].compression >= PNG_TEXT_COMPRESSION_LAST)
-      {
-         png_chunk_report(png_ptr, "text compression mode is out of range",
-             PNG_CHUNK_WRITE_ERROR);
          continue;
-      }
 
       key_len = strlen(text_ptr[i].key);
 
@@ -1057,11 +1072,7 @@ png_set_text_2(const png_struct *png_ptr, png_info *info_ptr,
             lang_key_len = 0;
       }
 #  else /* iTXt */
-      {
-         png_chunk_report(png_ptr, "iTXt chunk not supported",
-             PNG_CHUNK_WRITE_ERROR);
          continue;
-      }
 #  endif
 
       if (text_ptr[i].text == NULL || text_ptr[i].text[0] == '\0')
@@ -1087,9 +1098,9 @@ png_set_text_2(const png_struct *png_ptr, png_info *info_ptr,
 
       if (textp->key == NULL)
       {
+         png_free(png_ptr, old_text);
          png_chunk_report(png_ptr, "text chunk: out of memory",
              PNG_CHUNK_WRITE_ERROR);
-         png_free(png_ptr, old_text);
 
          return 1;
       }
@@ -1284,11 +1295,21 @@ png_set_sPLT(const png_struct *png_ptr,
 {
    png_sPLT_t *np;
    png_sPLT_t *old_spalettes;
+   int i;
 
    png_debug1(1, "in %s storage function", "sPLT");
 
    if (png_ptr == NULL || info_ptr == NULL || nentries <= 0 || entries == NULL)
       return;
+
+   /* Validate entries before reallocating info_ptr->splt_palettes so that a
+    * png_app_error() cannot leak old_spalettes.
+    */
+   for (i = 0; i < nentries; i++)
+   {
+      if (entries[i].name == NULL || entries[i].entries == NULL)
+         png_app_error(png_ptr, "png_set_sPLT: invalid sPLT");
+   }
 
    /* Use the internal realloc function, which checks for all the possible
     * overflows.  Notice that the parameters are (int) and (size_t)
@@ -1314,18 +1335,13 @@ png_set_sPLT(const png_struct *png_ptr,
 
    np += info_ptr->splt_palettes_num;
 
-   do
+   for (; nentries > 0; --nentries, ++entries)
    {
       size_t length;
 
-      /* Skip invalid input entries */
+      /* Skip invalid input entries (already reported above). */
       if (entries->name == NULL || entries->entries == NULL)
-      {
-         /* png_handle_sPLT doesn't do this, so this is an app error */
-         png_app_error(png_ptr, "png_set_sPLT: invalid sPLT");
-         /* Just skip the invalid entry */
          continue;
-      }
 
       np->depth = entries->depth;
 
@@ -1367,9 +1383,7 @@ png_set_sPLT(const png_struct *png_ptr,
       info_ptr->valid |= PNG_INFO_sPLT;
       ++(info_ptr->splt_palettes_num);
       ++np;
-      ++entries;
    }
-   while (--nentries);
 
    png_free(png_ptr, old_spalettes);
 
@@ -1518,6 +1532,27 @@ png_set_first_frame_is_hidden(png_struct *png_ptr, png_info *info_ptr,
 
 #ifdef PNG_STORE_UNKNOWN_CHUNKS_SUPPORTED
 static png_byte
+resolve_location(const png_struct *png_ptr, int location)
+{
+   location &= (PNG_HAVE_IHDR|PNG_HAVE_PLTE|PNG_AFTER_IDAT);
+
+   if (location == 0 && (png_ptr->mode & PNG_IS_READ_STRUCT) == 0)
+      location = (png_byte)(png_ptr->mode &
+          (PNG_HAVE_IHDR|PNG_HAVE_PLTE|PNG_AFTER_IDAT));
+
+   /* Now reduce the location to the top-most set bit by removing each least
+    * significant bit in turn.
+    */
+   while (location != (location & -location))
+      location &= ~(location & -location);
+
+   /* The cast is safe because 'location' is a bit mask and only the low four
+    * bits are significant.
+    */
+   return (png_byte)location;
+}
+
+static png_byte
 check_location(const png_struct *png_ptr, int location)
 {
    location &= (PNG_HAVE_IHDR|PNG_HAVE_PLTE|PNG_AFTER_IDAT);
@@ -1542,16 +1577,7 @@ check_location(const png_struct *png_ptr, int location)
    if (location == 0)
       png_error(png_ptr, "invalid location in png_set_unknown_chunks");
 
-   /* Now reduce the location to the top-most set bit by removing each least
-    * significant bit in turn.
-    */
-   while (location != (location & -location))
-      location &= ~(location & -location);
-
-   /* The cast is safe because 'location' is a bit mask and only the low four
-    * bits are significant.
-    */
-   return (png_byte)location;
+   return resolve_location(png_ptr, location);
 }
 
 void
@@ -1560,6 +1586,8 @@ png_set_unknown_chunks(const png_struct *png_ptr,
 {
    png_unknown_chunk *np;
    png_unknown_chunk *old_unknowns;
+   int i;
+   int oom_count = 0;
 
    if (png_ptr == NULL || info_ptr == NULL || num_unknowns <= 0 ||
        unknowns == NULL)
@@ -1589,6 +1617,12 @@ png_set_unknown_chunks(const png_struct *png_ptr,
          return;
       }
 #  endif
+
+   /* Validate locations before reallocating info_ptr->unknown_chunks so that
+    * a png_error() in check_location() cannot leak old_unknowns.
+    */
+   for (i = 0; i < num_unknowns; ++i)
+      (void)check_location(png_ptr, unknowns[i].location);
 
    /* Prior to 1.6.0 this code used png_malloc_warn; however, this meant that
     * unknown critical chunks could be lost with just a warning resulting in
@@ -1623,7 +1657,7 @@ png_set_unknown_chunks(const png_struct *png_ptr,
    {
       memcpy(np->name, unknowns->name, (sizeof np->name));
       np->name[(sizeof np->name)-1] = '\0';
-      np->location = check_location(png_ptr, unknowns->location);
+      np->location = resolve_location(png_ptr, unknowns->location);
 
       if (unknowns->size == 0)
       {
@@ -1638,9 +1672,11 @@ png_set_unknown_chunks(const png_struct *png_ptr,
 
          if (np->data == NULL)
          {
-            png_chunk_report(png_ptr, "unknown chunk: out of memory",
-                PNG_CHUNK_WRITE_ERROR);
-            /* But just skip storing the unknown chunk */
+            /* Report out-of-memory after freeing old_unknowns so a write-side
+             * png_error() cannot leak it, while keeping old_unknowns live for
+             * remaining entries if unknowns aliases info_ptr->unknown_chunks.
+             */
+            ++oom_count;
             continue;
          }
 
@@ -1657,6 +1693,10 @@ png_set_unknown_chunks(const png_struct *png_ptr,
    }
 
    png_free(png_ptr, old_unknowns);
+
+   while (oom_count-- > 0)
+      png_chunk_report(png_ptr, "unknown chunk: out of memory",
+          PNG_CHUNK_WRITE_ERROR);
 }
 
 void
