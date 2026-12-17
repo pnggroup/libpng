@@ -1810,7 +1810,6 @@ png_write_pCAL(png_struct *png_ptr, char *purpose, png_int_32 X0,
 {
    png_uint_32 purpose_len;
    size_t units_len, total_len;
-   size_t *params_len;
    png_byte buf[10];
    png_byte new_purpose[80];
    int i;
@@ -1832,18 +1831,15 @@ png_write_pCAL(png_struct *png_ptr, char *purpose, png_int_32 X0,
    png_debug1(3, "pCAL units length = %d", (int)units_len);
    total_len = purpose_len + units_len + 10;
 
-   params_len = (size_t *)png_malloc(png_ptr,
-       (size_t)nparams * (sizeof (size_t)));
-
    /* Find the length of each parameter, making sure we don't count the
     * null terminator for the last parameter.
     */
    for (i = 0; i < nparams; i++)
    {
-      params_len[i] = strlen(params[i]) + (i == nparams - 1 ? 0 : 1);
+      size_t param_len = strlen(params[i]) + (i == nparams - 1 ? 0 : 1);
       png_debug2(3, "pCAL parameter %d length = %lu", i,
-          (unsigned long)params_len[i]);
-      total_len += params_len[i];
+          (unsigned long)param_len);
+      total_len += param_len;
    }
 
    png_debug1(3, "pCAL total length = %d", (int)total_len);
@@ -1858,10 +1854,10 @@ png_write_pCAL(png_struct *png_ptr, char *purpose, png_int_32 X0,
 
    for (i = 0; i < nparams; i++)
    {
-      png_write_chunk_data(png_ptr, (const png_byte *)params[i], params_len[i]);
+      size_t param_len = strlen(params[i]) + (i == nparams - 1 ? 0 : 1);
+      png_write_chunk_data(png_ptr, (const png_byte *)params[i], param_len);
    }
 
-   png_free(png_ptr, params_len);
    png_write_chunk_end(png_ptr);
 }
 #endif

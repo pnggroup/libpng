@@ -773,6 +773,86 @@ test_plte_palette_sync(void)
    return 0;
 }
 
+#ifdef PNG_WRITE_pCAL_SUPPORTED
+typedef struct
+{
+   size_t written;
+   size_t fail_at;
+} fail_write_buf;
+
+static void PNGCBAPI
+fail_mem_write(png_structp png_ptr, png_bytep buf, size_t length)
+{
+   fail_write_buf *fb = (fail_write_buf *)png_get_io_ptr(png_ptr);
+
+   (void)buf;
+   if (fb->written >= fb->fail_at)
+      png_error(png_ptr, "pnggetset: simulated write error");
+
+   fb->written += length;
+}
+
+static void PNGCBAPI
+silent_error_fn(png_structp png_ptr, png_const_charp msg)
+{
+   (void)msg;
+   png_longjmp(png_ptr, 1);
+}
+
+/* Test: an I/O write error inside png_write_pCAL must not leak memory. */
+static int
+test_pcal_write_error_no_leak(void)
+{
+   static char p0[] = "1.0";
+   static char p1[] = "2.0";
+   char *params[2];
+   fail_write_buf fb;
+   png_structp png_ptr;
+   png_infop info_ptr;
+   int got_error;
+
+   params[0] = p0;
+   params[1] = p1;
+   fb.written = 0;
+   fb.fail_at = 35; /* fails while writing the pCAL chunk */
+   got_error = 0;
+
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, silent_error_fn, NULL);
+   if (png_ptr == NULL)
+      return 1;
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+      got_error = 1;
+   else
+   {
+      png_set_write_fn(png_ptr, &fb, fail_mem_write, mem_flush);
+      png_set_IHDR(png_ptr, info_ptr, 1, 1, 8, PNG_COLOR_TYPE_GRAY,
+          PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE,
+          PNG_FILTER_TYPE_BASE);
+      png_set_pCAL(png_ptr, info_ptr, "calib", 0, 255,
+          PNG_EQUATION_LINEAR, 2, "m", params);
+      png_write_info(png_ptr, info_ptr);
+   }
+
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+   if (!got_error)
+   {
+      fprintf(stderr, "pnggetset: expected png_error during pCAL write\n");
+      return 1;
+   }
+
+   return 0;
+}
+#endif /* PNG_WRITE_pCAL_SUPPORTED */
+
 int
 main(void)
 {
@@ -857,6 +937,18 @@ main(void)
    }
    else
       printf("PASS\n");
+
+#ifdef PNG_WRITE_pCAL_SUPPORTED
+   printf("Testing pCAL write error without leak... ");
+   fflush(stdout);
+   if (test_pcal_write_error_no_leak() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
 
    return result;
 }
