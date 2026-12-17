@@ -92,6 +92,10 @@ png_set_shift(png_struct *png_ptr, const png_color_8 *true_bits)
       png_byte bit_depth = png_ptr->bit_depth;
       int invalid = 0;
 
+      /* The sample depth of a palette image is always 8 */
+      if (png_ptr->color_type == PNG_COLOR_TYPE_PALETTE)
+         bit_depth = 8;
+
       if ((png_ptr->color_type & PNG_COLOR_MASK_COLOR) != 0)
       {
          if (true_bits->red == 0 || true_bits->red > bit_depth ||
