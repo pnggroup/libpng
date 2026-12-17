@@ -2374,6 +2374,34 @@ png_write_filtered_row(png_struct *png_ptr, png_byte *filtered_row,
     size_t row_bytes);
 
 #ifdef PNG_WRITE_FILTER_SUPPORTED
+#if defined(PNG_TARGET_SPECIFIC_CODE_SUPPORTED) && !defined(PNG_NO_HARDWARE) && \
+    defined(__aarch64__) && defined(__ARM_NEON)
+#  define PNG_WRITE_FILTER_NEON
+#  include <arm_neon.h>
+
+/* Residuals are signed bytes.  Reinterpret the absolute value as unsigned
+ * before adding so that a residual of -128 contributes 128.
+ */
+static unsigned int
+png_filter_sum_neon(uint8x16_t v)
+{
+   return vaddlvq_u8(vreinterpretq_u8_s8(vabsq_s8(vreinterpretq_s8_u8(v))));
+}
+
+static uint8x8_t
+png_paeth_predictor_neon(uint8x8_t a, uint8x8_t b, uint8x8_t c)
+{
+   int16x8_t x = vreinterpretq_s16_u16(vsubl_u8(b, c));
+   int16x8_t y = vreinterpretq_s16_u16(vsubl_u8(a, c));
+   int16x8_t pa = vabsq_s16(x), pb = vabsq_s16(y);
+   int16x8_t pc = vabsq_s16(vaddq_s16(x, y));
+   uint8x8_t use_a = vmovn_u16(vcleq_s16(pa, vminq_s16(pb, pc)));
+   uint8x8_t use_b = vmovn_u16(vcleq_s16(pb, pc));
+
+   return vbsl_u8(use_a, a, vbsl_u8(use_b, b, c));
+}
+#endif /* WRITE_FILTER_NEON */
+
 static size_t /* PRIVATE */
 png_setup_sub_row(png_struct *png_ptr, png_uint_32 bpp,
     size_t row_bytes, size_t lmins)
@@ -2396,8 +2424,23 @@ png_setup_sub_row(png_struct *png_ptr, png_uint_32 bpp,
 #endif
    }
 
-   for (lp = png_ptr->row_buf + 1; i < row_bytes;
-      i++, rp++, lp++, dp++)
+   lp = png_ptr->row_buf + 1;
+#ifdef PNG_WRITE_FILTER_NEON
+   for (; row_bytes - i >= 16; i += 16)
+   {
+      uint8x16_t vrow = vsubq_u8(vld1q_u8(rp), vld1q_u8(lp));
+
+      vst1q_u8(dp, vrow);
+      sum += png_filter_sum_neon(vrow);
+      if (sum > lmins)
+         return sum;
+
+      rp += 16;
+      dp += 16;
+      lp += 16;
+   }
+#endif
+   for (; i < row_bytes; i++, rp++, lp++, dp++)
    {
       v = *dp = (png_byte)(((int)*rp - (int)*lp) & 0xff);
 #ifdef PNG_USE_ABS
@@ -2445,9 +2488,26 @@ png_setup_up_row(png_struct *png_ptr, size_t row_bytes, size_t lmins)
 
    png_ptr->try_row[0] = PNG_FILTER_VALUE_UP;
 
-   for (i = 0, rp = png_ptr->row_buf + 1, dp = png_ptr->try_row + 1,
-       pp = png_ptr->prev_row + 1; i < row_bytes;
-       i++, rp++, pp++, dp++)
+   i = 0;
+   rp = png_ptr->row_buf + 1;
+   dp = png_ptr->try_row + 1;
+   pp = png_ptr->prev_row + 1;
+#ifdef PNG_WRITE_FILTER_NEON
+   for (; row_bytes - i >= 16; i += 16)
+   {
+      uint8x16_t vrow = vsubq_u8(vld1q_u8(rp), vld1q_u8(pp));
+
+      vst1q_u8(dp, vrow);
+      sum += png_filter_sum_neon(vrow);
+      if (sum > lmins)
+         return sum;
+
+      rp += 16;
+      dp += 16;
+      pp += 16;
+   }
+#endif
+   for (; i < row_bytes; i++, rp++, pp++, dp++)
    {
       v = *dp = (png_byte)(((int)*rp - (int)*pp) & 0xff);
 #ifdef PNG_USE_ABS
@@ -2483,7 +2543,7 @@ png_setup_avg_row(png_struct *png_ptr, png_uint_32 bpp,
     size_t row_bytes, size_t lmins)
 {
    png_byte *rp, *dp, *pp, *lp;
-   png_uint_32 i;
+   size_t i;
    size_t sum = 0;
    unsigned int v;
 
@@ -2501,7 +2561,24 @@ png_setup_avg_row(png_struct *png_ptr, png_uint_32 bpp,
 #endif
    }
 
-   for (lp = png_ptr->row_buf + 1; i < row_bytes; i++)
+   lp = png_ptr->row_buf + 1;
+#ifdef PNG_WRITE_FILTER_NEON
+   for (; row_bytes - i >= 16; i += 16)
+   {
+      uint8x16_t vrow = vsubq_u8(vld1q_u8(rp), vhaddq_u8(vld1q_u8(lp), vld1q_u8(pp)));
+
+      vst1q_u8(dp, vrow);
+      sum += png_filter_sum_neon(vrow);
+      if (sum > lmins)
+         return sum;
+
+      rp += 16;
+      dp += 16;
+      pp += 16;
+      lp += 16;
+   }
+#endif
+   for (; i < row_bytes; i++)
    {
       v = *dp++ = (png_byte)(((int)*rp++ - (((int)*pp++ + (int)*lp++) / 2))
           & 0xff);
@@ -2563,8 +2640,32 @@ png_setup_paeth_row(png_struct *png_ptr, png_uint_32 bpp,
 #endif
    }
 
-   for (lp = png_ptr->row_buf + 1, cp = png_ptr->prev_row + 1; i < row_bytes;
-        i++)
+   lp = png_ptr->row_buf + 1;
+   cp = png_ptr->prev_row + 1;
+#ifdef PNG_WRITE_FILTER_NEON
+   for (; row_bytes - i >= 16; i += 16)
+   {
+      uint8x16_t left = vld1q_u8(lp), above = vld1q_u8(pp);
+      uint8x16_t corner = vld1q_u8(cp);
+      uint8x8_t lo = png_paeth_predictor_neon(vget_low_u8(left),
+          vget_low_u8(above), vget_low_u8(corner));
+      uint8x8_t hi = png_paeth_predictor_neon(vget_high_u8(left),
+          vget_high_u8(above), vget_high_u8(corner));
+      uint8x16_t vrow = vsubq_u8(vld1q_u8(rp), vcombine_u8(lo, hi));
+
+      vst1q_u8(dp, vrow);
+      sum += png_filter_sum_neon(vrow);
+      if (sum > lmins)
+         return sum;
+
+      rp += 16;
+      dp += 16;
+      pp += 16;
+      lp += 16;
+      cp += 16;
+   }
+#endif
+   for (; i < row_bytes; i++)
    {
       int a, b, c, pa, pb, pc, p;
 
@@ -2715,7 +2816,13 @@ png_write_find_filter(png_struct *png_ptr, png_row_info *row_info)
       unsigned int v;
 
       {
-         for (i = 0, rp = row_buf + 1; i < row_bytes; i++, rp++)
+         i = 0;
+         rp = row_buf + 1;
+#ifdef PNG_WRITE_FILTER_NEON
+         for (; row_bytes - i >= 16; i += 16, rp += 16)
+            sum += png_filter_sum_neon(vld1q_u8(rp));
+#endif
+         for (; i < row_bytes; i++, rp++)
          {
             v = *rp;
 #ifdef PNG_USE_ABS
