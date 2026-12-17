@@ -168,7 +168,7 @@ int main(int argc, char **argv)
     int rc, len = 0;
     int error = 0;
     int text = FALSE;
-    int maxval;
+    int maxval = 0;
     double LUT_exponent;                /* just the lookup table */
     double CRT_exponent = 2.2;          /* just the monitor */
     double default_display_exponent;    /* whole display system */
@@ -345,11 +345,13 @@ int main(int argc, char **argv)
             if (wpng_info.pnmtype != 8)
                 wpng_info.have_bg = FALSE;  /* no need for bg if opaque */
             do {
-                fgets(pnmline, 256, wpng_info.infile);  /* lose any comments */
+                if (fgets(pnmline, 256, wpng_info.infile) == NULL)
+                    pnmline[0] = '\0';  /* EOF: header is rejected below */
             } while (pnmline[0] == '#');
             sscanf(pnmline, "%ld %ld", &wpng_info.width, &wpng_info.height);
             do {
-                fgets(pnmline, 256, wpng_info.infile);  /* more comment lines */
+                if (fgets(pnmline, 256, wpng_info.infile) == NULL)
+                    pnmline[0] = '\0';  /* EOF: header is rejected below */
             } while (pnmline[0] == '#');
             sscanf(pnmline, "%d", &maxval);
             if (wpng_info.width <= 0L || wpng_info.height <= 0L ||
