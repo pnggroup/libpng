@@ -773,6 +773,188 @@ test_plte_palette_sync(void)
    return 0;
 }
 
+#ifdef PNG_hIST_SUPPORTED
+/* Allocator used by test_hist_uninitialized_tail: every block is filled with
+ * 0xab, so that any byte that libpng hands out but does not set is visible.
+ */
+static void * PNGCBAPI
+dirty_malloc(png_structp png_ptr, png_alloc_size_t size)
+{
+   void *p;
+
+   (void)png_ptr;
+   p = malloc((size_t)size);
+   if (p != NULL)
+      memset(p, 0xab, (size_t)size);
+
+   return p;
+}
+
+static void PNGCBAPI
+dirty_free(png_structp png_ptr, void *p)
+{
+   (void)png_ptr;
+   free(p);
+}
+
+/* Test: hIST entries the caller never supplied must be defined.
+ *
+ * png_set_hIST stores only as many entries as the palette has at call time,
+ * while png_write_info writes as many entries as the palette has at write
+ * time.  If the palette is enlarged in between, the rest of the 256-entry
+ * hIST buffer used to be written out straight from the heap, i.e. whatever
+ * uninitialized bytes malloc returned, into the hIST chunk of the output
+ * PNG file.
+ */
+static int
+test_hist_uninitialized_tail(void)
+{
+   png_structp png_ptr;
+   png_infop info_ptr;
+   static png_color palette[PNG_MAX_PALETTE_LENGTH];
+   static png_uint_16 hist[16];
+   static png_byte row[1];
+   png_bytep rows[1];
+   png_uint_16p got_hist = NULL;
+   const png_byte *file_hist = NULL;
+   size_t file_hist_len = 0;
+   mem_buf buf;
+   size_t pos;
+   int i;
+
+   png_ptr = png_create_write_struct_2(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL, NULL, dirty_malloc, dirty_free);
+   if (png_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_write_struct_2 failed\n");
+      return 1;
+   }
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_info_struct failed\n");
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      fprintf(stderr,
+          "pnggetset: libpng error in test_hist_uninitialized_tail\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   memset(palette, 0, sizeof palette);
+   png_set_IHDR(png_ptr, info_ptr, 1, 1, 8, PNG_COLOR_TYPE_PALETTE,
+       PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+   png_set_PLTE(png_ptr, info_ptr, palette, 16);
+
+   for (i = 0; i < 16; i++)
+      hist[i] = (png_uint_16)(i + 1);
+
+   /* With dirty_malloc every unset byte handed out by libpng is 0xab, so the
+    * unused hIST entries are checked against 0 below, not against garbage.
+    */
+   png_set_hIST(png_ptr, info_ptr, hist);
+
+   /* Enlarge the palette without touching the hIST.  The chunk that is
+    * written has to hold one entry per palette entry; the entries that were
+    * never supplied must be zero, not stale heap data.
+    */
+   png_set_PLTE(png_ptr, info_ptr, palette, PNG_MAX_PALETTE_LENGTH);
+
+   if (png_get_hIST(png_ptr, info_ptr, &got_hist) == 0 || got_hist == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_get_hIST failed after palette grew\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   for (i = 0; i < PNG_MAX_PALETTE_LENGTH; i++)
+   {
+      png_uint_16 expected = i < 16 ? (png_uint_16)(i + 1) : 0;
+
+      if (got_hist[i] != expected)
+      {
+         fprintf(stderr,
+             "pnggetset: hIST entry %d is 0x%04x, expected 0x%04x\n",
+             i, (unsigned int)got_hist[i], (unsigned int)expected);
+         png_destroy_write_struct(&png_ptr, &info_ptr);
+         return 1;
+      }
+   }
+
+   /* Verify that the same holds for the bytes that reach the file. */
+   memset(&buf, 0, sizeof buf);
+   row[0] = 0;
+   rows[0] = row;
+   png_set_rows(png_ptr, info_ptr, rows);
+   png_set_write_fn(png_ptr, &buf, mem_write, mem_flush);
+   png_write_png(png_ptr, info_ptr, PNG_TRANSFORM_IDENTITY, NULL);
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+
+   pos = 8;
+   while (pos + 12 <= buf.len)
+   {
+      size_t length = ((size_t)buf.data[pos] << 24) |
+          ((size_t)buf.data[pos + 1] << 16) |
+          ((size_t)buf.data[pos + 2] << 8) | (size_t)buf.data[pos + 3];
+
+      if (memcmp(buf.data + pos + 4, "hIST", 4) == 0)
+      {
+         file_hist = buf.data + pos + 8;
+         file_hist_len = length;
+         break;
+      }
+
+      pos += 12 + length;
+   }
+
+   if (file_hist == NULL)
+   {
+      fprintf(stderr, "pnggetset: no hIST chunk in the output file\n");
+      return 1;
+   }
+
+   if (file_hist_len != 2 * PNG_MAX_PALETTE_LENGTH)
+   {
+      fprintf(stderr, "pnggetset: hIST chunk is %u bytes, expected %u\n",
+          (unsigned int)file_hist_len,
+          (unsigned int)(2 * PNG_MAX_PALETTE_LENGTH));
+      return 1;
+   }
+
+   /* The first 16 entries were supplied (1..16, big-endian) and must be
+    * intact; everything after them must be zero.
+    */
+   for (i = 0; i < 16; i++)
+   {
+      if (file_hist[2 * i] != 0 || file_hist[2 * i + 1] != (png_byte)(i + 1))
+      {
+         fprintf(stderr,
+             "pnggetset: hIST entry %d in the output file is not %d\n",
+             i, i + 1);
+         return 1;
+      }
+   }
+
+   for (i = 2 * 16; i < (int)file_hist_len; i++)
+   {
+      if (file_hist[i] != 0)
+      {
+         fprintf(stderr,
+             "pnggetset: hIST byte %d in the output file is 0x%02x, "
+             "uninitialized data leaked\n", i, (unsigned int)file_hist[i]);
+         return 1;
+      }
+   }
+
+   return 0;
+}
+#endif /* PNG_hIST_SUPPORTED */
+
 int
 main(void)
 {
@@ -792,6 +974,18 @@ main(void)
    printf("Testing hIST get-then-set roundtrip... ");
    fflush(stdout);
    if (test_hist_roundtrip() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#ifdef PNG_hIST_SUPPORTED
+   printf("Testing hIST entries not supplied by the caller... ");
+   fflush(stdout);
+   if (test_hist_uninitialized_tail() != 0)
    {
       printf("FAIL\n");
       result = 1;

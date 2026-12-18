@@ -417,6 +417,16 @@ png_set_hIST(const png_struct *png_ptr, png_info *info_ptr,
    for (i = 0; i < info_ptr->num_palette; i++)
       info_ptr->hist[i] = hist[i];
 
+   /* The caller only supplies num_palette entries, but png_write_info writes
+    * as many hIST entries as the palette has at write time, which may have
+    * been enlarged since this call.  Define the rest of the buffer so that
+    * the unspecified entries cannot leak uninitialized heap data into the
+    * hIST chunk of the output PNG file.
+    */
+   memset(info_ptr->hist + info_ptr->num_palette, 0,
+       (PNG_MAX_PALETTE_LENGTH - info_ptr->num_palette) *
+       (sizeof (png_uint_16)));
+
    info_ptr->free_me |= PNG_FREE_HIST;
    info_ptr->valid |= PNG_INFO_hIST;
 }
