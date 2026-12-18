@@ -13,6 +13,7 @@ Authors, for copyright and licensing purposes.
  * Cosmin Truta
  * Daisuke Nishikawa
  * Dave Martindale
+ * Deri Haerudi
  * Eric S. Raymond
  * Gilles Vollant
  * Glenn Randers-Pehrson
