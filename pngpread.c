@@ -25,10 +25,10 @@
 #define PNG_ERROR_MODE      8
 
 #define PNG_PUSH_SAVE_BUFFER_IF_FULL \
-if (png_ptr->push_length + 4 > png_ptr->buffer_size) \
+if (png_ptr->push_length + sizeof(png_chunk_crc_data) > png_ptr->buffer_size) \
    { png_push_save_buffer(png_ptr); return; }
 #define PNG_PUSH_SAVE_BUFFER_IF_LT(N) \
-if (png_ptr->buffer_size < N) \
+if (png_ptr->buffer_size < (N)) \
    { png_push_save_buffer(png_ptr); return; }
 
 #ifdef PNG_READ_INTERLACING_SUPPORTED
@@ -193,7 +193,7 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
     */
    if ((png_ptr->mode & PNG_HAVE_CHUNK_HEADER) == 0)
    {
-      PNG_PUSH_SAVE_BUFFER_IF_LT(8)
+      PNG_PUSH_SAVE_BUFFER_IF_LT(sizeof(png_chunk_header_data))
       png_ptr->push_length = png_read_chunk_header(png_ptr);
       png_ptr->mode |= PNG_HAVE_CHUNK_HEADER;
    }
@@ -210,11 +210,7 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
          if (png_ptr->mode & PNG_HAVE_fcTL || png_ptr->num_frames_read > 1)
             png_error(png_ptr, "Misplaced IDAT in APNG stream");
 
-         if (png_ptr->push_length + 4 > png_ptr->buffer_size)
-         {
-            png_push_save_buffer(png_ptr);
-            return;
-         }
+         PNG_PUSH_SAVE_BUFFER_IF_FULL
 
          png_crc_finish(png_ptr, png_ptr->push_length);
          png_ptr->mode &= ~PNG_HAVE_CHUNK_HEADER;
@@ -228,11 +224,7 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
             if (png_ptr->num_frames_read < 2)
                png_error(png_ptr, "Misplaced fdAT in APNG stream");
 
-            if (png_ptr->push_length + 4 > png_ptr->buffer_size)
-            {
-               png_push_save_buffer(png_ptr);
-               return;
-            }
+            PNG_PUSH_SAVE_BUFFER_IF_FULL
 
             png_ensure_sequence_number(png_ptr, png_ptr->push_length);
             png_crc_finish(png_ptr, png_ptr->push_length - 4);
@@ -260,11 +252,7 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
 
       else if (chunk_name == png_fcTL)
       {
-         if (png_ptr->push_length + 4 > png_ptr->buffer_size)
-         {
-            png_push_save_buffer(png_ptr);
-            return;
-         }
+         PNG_PUSH_SAVE_BUFFER_IF_FULL
 
          png_read_reset(png_ptr);
          png_ptr->mode &= ~PNG_HAVE_fcTL;
@@ -287,11 +275,7 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
 
       else
       {
-         if (png_ptr->push_length + 4 > png_ptr->buffer_size)
-         {
-            png_push_save_buffer(png_ptr);
-            return;
-         }
+         PNG_PUSH_SAVE_BUFFER_IF_FULL
          png_warning(png_ptr, "Ignoring unexpected chunk in APNG sequence");
          png_crc_finish(png_ptr, png_ptr->push_length);
          png_ptr->mode &= ~PNG_HAVE_CHUNK_HEADER;
@@ -341,7 +325,7 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
 
    if (chunk_name == png_IHDR)
    {
-      if (png_ptr->push_length != 13)
+      if (png_ptr->push_length != sizeof(png_IHDR_data))
          png_error(png_ptr, "Invalid IHDR length");
 
       PNG_PUSH_SAVE_BUFFER_IF_FULL
@@ -386,22 +370,14 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
 #ifdef PNG_READ_APNG_SUPPORTED
    else if (chunk_name == png_acTL)
    {
-      if (png_ptr->push_length + 4 > png_ptr->buffer_size)
-      {
-         png_push_save_buffer(png_ptr);
-         return;
-      }
+      PNG_PUSH_SAVE_BUFFER_IF_FULL
 
       png_handle_acTL(png_ptr, info_ptr, png_ptr->push_length);
    }
 
    else if (chunk_name == png_fcTL)
    {
-      if (png_ptr->push_length + 4 > png_ptr->buffer_size)
-      {
-         png_push_save_buffer(png_ptr);
-         return;
-      }
+      PNG_PUSH_SAVE_BUFFER_IF_FULL
 
       png_handle_fcTL(png_ptr, info_ptr, png_ptr->push_length);
    }
@@ -535,20 +511,19 @@ png_push_read_IDAT(png_struct *png_ptr)
 {
    if ((png_ptr->mode & PNG_HAVE_CHUNK_HEADER) == 0)
    {
-      png_byte chunk_length[4];
-      png_byte chunk_tag[4];
+      png_chunk_header_data header;
 
       /* TODO: this code can be commoned up with the same code in push_read */
 #ifdef PNG_READ_APNG_SUPPORTED
-      PNG_PUSH_SAVE_BUFFER_IF_LT(12)
+      PNG_PUSH_SAVE_BUFFER_IF_LT(sizeof header + 4)
 #else
-      PNG_PUSH_SAVE_BUFFER_IF_LT(8)
+      PNG_PUSH_SAVE_BUFFER_IF_LT(sizeof header)
 #endif
-      png_push_fill_buffer(png_ptr, chunk_length, 4);
-      png_ptr->push_length = png_get_uint_31(png_ptr, chunk_length);
+      png_push_fill_buffer(png_ptr, header.length, sizeof header.length);
+      png_ptr->push_length = png_get_uint_31(png_ptr, header.length);
       png_reset_crc(png_ptr);
-      png_crc_read(png_ptr, chunk_tag, 4);
-      png_ptr->chunk_name = PNG_CHUNK_FROM_STRING(chunk_tag);
+      png_crc_read(png_ptr, header.name, sizeof header.name);
+      png_ptr->chunk_name = PNG_CHUNK_FROM_STRING(header.name);
       png_ptr->mode |= PNG_HAVE_CHUNK_HEADER;
 
 #ifdef PNG_READ_APNG_SUPPORTED
@@ -566,11 +541,7 @@ png_push_read_IDAT(png_struct *png_ptr)
          {
             if (png_ptr->chunk_name == png_IEND)
                png_error(png_ptr, "Not enough image data");
-            if (png_ptr->push_length + 4 > png_ptr->buffer_size)
-            {
-               png_push_save_buffer(png_ptr);
-               return;
-            }
+            PNG_PUSH_SAVE_BUFFER_IF_FULL
             png_warning(png_ptr, "Ignoring unexpected chunk in APNG sequence");
             png_crc_finish(png_ptr, png_ptr->push_length);
             png_ptr->mode &= ~PNG_HAVE_CHUNK_HEADER;
@@ -665,7 +636,7 @@ png_push_read_IDAT(png_struct *png_ptr)
 
    if (png_ptr->idat_size == 0)
    {
-      PNG_PUSH_SAVE_BUFFER_IF_LT(4)
+      PNG_PUSH_SAVE_BUFFER_IF_LT(sizeof(png_chunk_crc_data))
       png_crc_finish(png_ptr, 0);
       png_ptr->mode &= ~PNG_HAVE_CHUNK_HEADER;
       png_ptr->mode |= PNG_AFTER_IDAT;

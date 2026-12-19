@@ -805,11 +805,20 @@
 #include "pngstruct.h"
 #include "pnginfo.h"
 
-/* Fixed-length chunk payloads.  Use byte members so the read and write paths
- * share the on-wire field order.  Check that the compiler adds no padding.
+/* Chunk framing and fixed-length payloads in wire order.
+ * The size checks reject padding in the byte-only structs.
  */
 #define PNG_CHECK_CHUNK_SIZE(type, size) \
    typedef char type ## _size_check[sizeof(type) == (size) ? 1 : -1]
+
+typedef struct png_chunk_header_data
+{
+   png_byte length[4];
+   png_byte name[4];
+} png_chunk_header_data;
+PNG_CHECK_CHUNK_SIZE(png_chunk_header_data, 8);
+
+typedef png_byte png_chunk_crc_data[4];
 
 typedef struct png_IHDR_data
 {

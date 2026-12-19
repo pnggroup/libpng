@@ -90,11 +90,13 @@ static void
 png_write_chunk_header(png_struct *png_ptr, png_uint_32 chunk_name,
     png_uint_32 length)
 {
-   png_byte buf[8];
+   png_chunk_header_data header;
 
 #if defined(PNG_DEBUG) && (PNG_DEBUG > 0)
-   PNG_CSTRING_FROM_CHUNK(buf, chunk_name);
-   png_debug2(0, "Writing %s chunk, length = %lu", buf, (unsigned long)length);
+   png_byte name[5];
+
+   PNG_CSTRING_FROM_CHUNK(name, chunk_name);
+   png_debug2(0, "Writing %s chunk, length = %lu", name, (unsigned long)length);
 #endif
 
    if (png_ptr == NULL)
@@ -108,9 +110,9 @@ png_write_chunk_header(png_struct *png_ptr, png_uint_32 chunk_name,
 #endif
 
    /* Write the length and the chunk name */
-   png_save_uint_32(buf, length);
-   png_save_uint_32(buf + 4, chunk_name);
-   png_write_data(png_ptr, buf, 8);
+   png_save_uint_32(header.length, length);
+   png_save_uint_32(header.name, chunk_name);
+   png_write_data(png_ptr, (const png_byte *)&header, sizeof header);
 
    /* Put the chunk name into png_ptr->chunk_name */
    png_ptr->chunk_name = chunk_name;
@@ -118,7 +120,7 @@ png_write_chunk_header(png_struct *png_ptr, png_uint_32 chunk_name,
    /* Reset the crc and run it over the chunk name */
    png_reset_crc(png_ptr);
 
-   png_calculate_crc(png_ptr, buf + 4, 4);
+   png_calculate_crc(png_ptr, header.name, sizeof header.name);
 
 #ifdef PNG_IO_STATE_SUPPORTED
    /* Inform the I/O callback that chunk data will (possibly) be written.
@@ -162,7 +164,7 @@ png_write_chunk_data(png_struct *png_ptr, const png_byte *data, size_t length)
 void
 png_write_chunk_end(png_struct *png_ptr)
 {
-   png_byte buf[4];
+   png_chunk_crc_data crc_bytes;
 
    if (png_ptr == NULL) return;
 
@@ -174,9 +176,9 @@ png_write_chunk_end(png_struct *png_ptr)
 #endif
 
    /* Write the crc in a single operation */
-   png_save_uint_32(buf, png_ptr->crc);
+   png_save_uint_32(crc_bytes, png_ptr->crc);
 
-   png_write_data(png_ptr, buf, 4);
+   png_write_data(png_ptr, crc_bytes, sizeof crc_bytes);
 }
 
 /* Write a PNG chunk all at once.  The type is an array of ASCII characters

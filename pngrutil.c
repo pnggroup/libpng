@@ -182,7 +182,7 @@ check_chunk_name(png_uint_32 name)
 png_uint_32 /* PRIVATE */
 png_read_chunk_header(png_struct *png_ptr)
 {
-   png_byte buf[8];
+   png_chunk_header_data header;
    png_uint_32 chunk_name, length;
 
 #ifdef PNG_IO_STATE_SUPPORTED
@@ -193,13 +193,13 @@ png_read_chunk_header(png_struct *png_ptr)
     * updated even if they are detectably wrong.  This aids error message
     * handling by allowing png_chunk_error to be used.
     */
-   png_read_data(png_ptr, buf, 8);
-   length = png_get_uint_31(png_ptr, buf);
-   png_ptr->chunk_name = chunk_name = PNG_CHUNK_FROM_STRING(buf+4);
+   png_read_data(png_ptr, (png_byte *)&header, sizeof header);
+   length = png_get_uint_31(png_ptr, header.length);
+   png_ptr->chunk_name = chunk_name = PNG_CHUNK_FROM_STRING(header.name);
 
    /* Reset the crc and run it over the chunk name. */
    png_reset_crc(png_ptr);
-   png_calculate_crc(png_ptr, buf + 4, 4);
+   png_calculate_crc(png_ptr, header.name, sizeof header.name);
 
    png_debug2(0, "Reading chunk typeid = 0x%lx, length = %lu",
        (unsigned long)png_ptr->chunk_name, (unsigned long)length);
@@ -207,7 +207,7 @@ png_read_chunk_header(png_struct *png_ptr)
    /* Sanity check the length (first by <= 0x80) and the chunk name.  An error
     * here indicates a broken stream and libpng has no recovery from this.
     */
-   if (buf[0] >= 0x80U)
+   if (header.length[0] >= 0x80U)
       png_chunk_error(png_ptr, "bad header (invalid length)");
 
    /* Check to see if chunk name is valid. */
@@ -238,7 +238,7 @@ png_crc_read(png_struct *png_ptr, png_byte *buf, png_uint_32 length)
 static int
 png_crc_error(png_struct *png_ptr, int handle_as_ancillary)
 {
-   png_byte crc_bytes[4];
+   png_chunk_crc_data crc_bytes;
    png_uint_32 crc;
    int need_crc = 1;
 
@@ -286,7 +286,7 @@ png_crc_error(png_struct *png_ptr, int handle_as_ancillary)
 #endif
 
    /* The chunk CRC must be serialized in a single I/O call. */
-   png_read_data(png_ptr, crc_bytes, 4);
+   png_read_data(png_ptr, crc_bytes, sizeof crc_bytes);
 
    if (need_crc != 0)
    {
