@@ -910,6 +910,362 @@ test_quantize_arguments(void)
 }
 #endif /* PNG_READ_QUANTIZE_SUPPORTED */
 
+static void PNGCBAPI
+silent_error_fn(png_structp png_ptr, png_const_charp msg)
+{
+   (void)msg;
+   png_longjmp(png_ptr, 1);
+}
+
+static void PNGCBAPI
+silent_warn_fn(png_structp png_ptr, png_const_charp msg)
+{
+   (void)png_ptr;
+   (void)msg;
+}
+
+#ifdef PNG_USER_MEM_SUPPORTED
+typedef struct
+{
+   size_t fail_size;
+} oom_ctl;
+
+static void * PNGCBAPI
+oom_malloc_fn(png_structp png_ptr, size_t size)
+{
+   oom_ctl *ctl = (oom_ctl *)png_get_mem_ptr(png_ptr);
+
+   if (ctl != NULL && ctl->fail_size != 0 && size == ctl->fail_size)
+      return NULL;
+
+   return malloc(size);
+}
+
+static void PNGCBAPI
+oom_free_fn(png_structp png_ptr, void *ptr)
+{
+   (void)png_ptr;
+   free(ptr);
+}
+#endif /* PNG_USER_MEM_SUPPORTED */
+
+#ifdef PNG_TEXT_SUPPORTED
+/* Test: error paths after info_ptr->text reallocation must not leak old_text.
+ */
+static int
+test_text_error_no_leak(void)
+{
+   png_structp png_ptr;
+   png_infop info_ptr;
+   png_text t1;
+   png_text t2[9];
+   int i;
+   int got_error;
+
+   memset(&t1, 0, sizeof t1);
+   t1.compression = PNG_TEXT_COMPRESSION_NONE;
+   t1.key = (png_charp)"Key0";
+   t1.text = (png_charp)"Val0";
+
+   /* Case 1: invalid compression mode when reallocating info_ptr->text. */
+   memset(t2, 0, sizeof t2);
+   for (i = 0; i < 9; i++)
+   {
+      t2[i].compression = PNG_TEXT_COMPRESSION_NONE;
+      t2[i].key = (png_charp)"Key";
+      t2[i].text = (png_charp)"Val";
+   }
+   t2[0].compression = PNG_TEXT_COMPRESSION_LAST;
+
+   got_error = 0;
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, silent_error_fn, silent_warn_fn);
+   if (png_ptr == NULL)
+      return 1;
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+      got_error = 1;
+   else
+   {
+      png_set_text(png_ptr, info_ptr, &t1, 1);
+      png_set_text(png_ptr, info_ptr, t2, 9);
+   }
+
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+   if (!got_error)
+   {
+      fprintf(stderr,
+          "pnggetset: expected png_error for invalid text compression\n");
+      return 1;
+   }
+
+#ifdef PNG_USER_MEM_SUPPORTED
+   /* Case 2: OOM allocating textp->key after reallocating info_ptr->text. */
+   {
+      oom_ctl ctl;
+
+      ctl.fail_size = 0;
+      t2[0].compression = PNG_TEXT_COMPRESSION_NONE;
+      t2[0].key = (png_charp)"OomTestKey";
+      t2[0].text = (png_charp)"OomTestPayload1234567890";
+
+      got_error = 0;
+      png_ptr = png_create_write_struct_2(PNG_LIBPNG_VER_STRING,
+          NULL, silent_error_fn, silent_warn_fn, &ctl, oom_malloc_fn,
+          oom_free_fn);
+      if (png_ptr == NULL)
+         return 1;
+
+      info_ptr = png_create_info_struct(png_ptr);
+      if (info_ptr == NULL)
+      {
+         png_destroy_write_struct(&png_ptr, NULL);
+         return 1;
+      }
+
+      if (setjmp(png_jmpbuf(png_ptr)))
+         got_error = 1;
+      else
+      {
+         png_set_text(png_ptr, info_ptr, &t1, 1);
+         ctl.fail_size = strlen(t2[0].key) + strlen(t2[0].text) + 4;
+         png_set_text(png_ptr, info_ptr, t2, 9);
+      }
+
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      if (!got_error)
+      {
+         fprintf(stderr,
+             "pnggetset: expected png_error for text OOM after realloc\n");
+         return 1;
+      }
+   }
+#endif /* PNG_USER_MEM_SUPPORTED */
+
+   return 0;
+}
+#endif /* PNG_TEXT_SUPPORTED */
+
+#ifdef PNG_sPLT_SUPPORTED
+/* Test: invalid sPLT entry must not leak old_spalettes on error and must not
+ * drop subsequent valid entries when benign errors warn.
+ */
+static int
+test_splt_error_and_skip(void)
+{
+   png_structp png_ptr;
+   png_infop info_ptr;
+   png_sPLT_entry entry;
+   png_sPLT_t s1;
+   png_sPLT_t s2[2];
+   int got_error;
+
+   entry.red = 10;
+   entry.green = 20;
+   entry.blue = 30;
+   entry.alpha = 255;
+   entry.frequency = 1;
+
+   s1.name = (png_charp)"pal1";
+   s1.depth = 8;
+   s1.entries = &entry;
+   s1.nentries = 1;
+
+   s2[0].name = NULL;
+   s2[0].depth = 8;
+   s2[0].entries = &entry;
+   s2[0].nentries = 1;
+
+   s2[1].name = (png_charp)"pal2";
+   s2[1].depth = 8;
+   s2[1].entries = &entry;
+   s2[1].nentries = 1;
+
+   /* Case 1: default mode raises png_error without leaking old_spalettes. */
+   got_error = 0;
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, silent_error_fn, silent_warn_fn);
+   if (png_ptr == NULL)
+      return 1;
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+      got_error = 1;
+   else
+   {
+      png_set_sPLT(png_ptr, info_ptr, &s1, 1);
+      png_set_sPLT(png_ptr, info_ptr, s2, 2);
+   }
+
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+   if (!got_error)
+   {
+      fprintf(stderr, "pnggetset: expected png_error for invalid sPLT\n");
+      return 1;
+   }
+
+#ifdef PNG_BENIGN_ERRORS_SUPPORTED
+   /* Case 2: warn mode skips the invalid entry and still copies pal2. */
+   {
+      png_sPLT_tp got = NULL;
+      int n;
+
+      png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+          NULL, NULL, silent_warn_fn);
+      if (png_ptr == NULL)
+         return 1;
+
+      info_ptr = png_create_info_struct(png_ptr);
+      if (info_ptr == NULL)
+      {
+         png_destroy_write_struct(&png_ptr, NULL);
+         return 1;
+      }
+
+      if (setjmp(png_jmpbuf(png_ptr)))
+      {
+         png_destroy_write_struct(&png_ptr, &info_ptr);
+         return 1;
+      }
+
+      png_set_benign_errors(png_ptr, 1);
+      png_set_sPLT(png_ptr, info_ptr, &s1, 1);
+      png_set_sPLT(png_ptr, info_ptr, s2, 2);
+      n = png_get_sPLT(png_ptr, info_ptr, &got);
+      if (n != 2 || got == NULL || strcmp(got[1].name, "pal2") != 0)
+      {
+         fprintf(stderr,
+             "pnggetset: expected 2 sPLT entries with pal2, got %d\n", n);
+         png_destroy_write_struct(&png_ptr, &info_ptr);
+         return 1;
+      }
+
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+   }
+#endif /* PNG_BENIGN_ERRORS_SUPPORTED */
+
+   return 0;
+}
+#endif /* PNG_sPLT_SUPPORTED */
+
+#ifdef PNG_STORE_UNKNOWN_CHUNKS_SUPPORTED
+/* Test: error paths after info_ptr->unknown_chunks reallocation must not leak
+ * old_unknowns.
+ */
+static int
+test_unknown_error_no_leak(void)
+{
+   png_structp png_ptr;
+   png_infop info_ptr;
+   png_byte d1[4] = { 1, 2, 3, 4 };
+   png_unknown_chunk u1;
+   png_unknown_chunk u2;
+   int got_error;
+
+   memset(&u1, 0, sizeof u1);
+   memcpy(u1.name, "tEsT", 5);
+   u1.data = d1;
+   u1.size = sizeof d1;
+   u1.location = PNG_HAVE_IHDR;
+
+   /* Case 1: invalid location after reallocating info_ptr->unknown_chunks. */
+   memset(&u2, 0, sizeof u2);
+   memcpy(u2.name, "tEsU", 5);
+   u2.data = d1;
+   u2.size = sizeof d1;
+   u2.location = 0;
+
+   got_error = 0;
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, silent_error_fn, silent_warn_fn);
+   if (png_ptr == NULL)
+      return 1;
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+      got_error = 1;
+   else
+   {
+      png_set_unknown_chunks(png_ptr, info_ptr, &u1, 1);
+      png_set_unknown_chunks(png_ptr, info_ptr, &u2, 1);
+   }
+
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+   if (!got_error)
+   {
+      fprintf(stderr,
+          "pnggetset: expected png_error for invalid unknown chunk location\n");
+      return 1;
+   }
+
+#ifdef PNG_USER_MEM_SUPPORTED
+   /* Case 2: OOM allocating np->data after reallocating unknown_chunks. */
+   {
+      oom_ctl ctl;
+      png_byte d2[77];
+
+      memset(d2, 0x42, sizeof d2);
+      u2.data = d2;
+      u2.size = sizeof d2;
+      u2.location = PNG_HAVE_IHDR;
+      ctl.fail_size = 0;
+
+      got_error = 0;
+      png_ptr = png_create_write_struct_2(PNG_LIBPNG_VER_STRING,
+          NULL, silent_error_fn, silent_warn_fn, &ctl, oom_malloc_fn,
+          oom_free_fn);
+      if (png_ptr == NULL)
+         return 1;
+
+      info_ptr = png_create_info_struct(png_ptr);
+      if (info_ptr == NULL)
+      {
+         png_destroy_write_struct(&png_ptr, NULL);
+         return 1;
+      }
+
+      if (setjmp(png_jmpbuf(png_ptr)))
+         got_error = 1;
+      else
+      {
+         png_set_unknown_chunks(png_ptr, info_ptr, &u1, 1);
+         ctl.fail_size = sizeof d2;
+         png_set_unknown_chunks(png_ptr, info_ptr, &u2, 1);
+      }
+
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      if (!got_error)
+      {
+         fprintf(stderr,
+             "pnggetset: expected png_error for unknown chunk OOM\n");
+         return 1;
+      }
+   }
+#endif /* PNG_USER_MEM_SUPPORTED */
+
+   return 0;
+}
+#endif /* PNG_STORE_UNKNOWN_CHUNKS_SUPPORTED */
+
 int
 main(void)
 {
@@ -999,6 +1355,42 @@ main(void)
    printf("Testing png_set_quantize argument checks... ");
    fflush(stdout);
    if (test_quantize_arguments() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#ifdef PNG_TEXT_SUPPORTED
+   printf("Testing tEXt error paths without leaks... ");
+   fflush(stdout);
+   if (test_text_error_no_leak() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#ifdef PNG_sPLT_SUPPORTED
+   printf("Testing sPLT error path and entry skipping... ");
+   fflush(stdout);
+   if (test_splt_error_and_skip() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#ifdef PNG_STORE_UNKNOWN_CHUNKS_SUPPORTED
+   printf("Testing unknown chunk error paths without leaks... ");
+   fflush(stdout);
+   if (test_unknown_error_no_leak() != 0)
    {
       printf("FAIL\n");
       result = 1;
