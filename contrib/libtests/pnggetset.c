@@ -910,6 +910,266 @@ test_quantize_arguments(void)
 }
 #endif /* PNG_READ_QUANTIZE_SUPPORTED */
 
+#ifdef PNG_sPLT_SUPPORTED
+/* Test: an invalid sPLT entry is skipped, and later valid entries in
+ * the same call are still added.
+ */
+static int
+test_splt_invalid_entry(void)
+{
+#ifdef PNG_BENIGN_ERRORS_SUPPORTED
+   png_structp png_ptr;
+   png_infop info_ptr;
+   png_sPLT_t entries[3];
+   png_sPLT_entry splt_entries[2];
+   png_sPLT_tp got_spalettes = NULL;
+   int got_num;
+
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL);
+   if (png_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_write_struct failed\n");
+      return 1;
+   }
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_info_struct failed\n");
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      fprintf(stderr, "pnggetset: libpng error in test_splt_invalid_entry\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   /* Invalid entries are application errors; make them warnings so
+    * that the skip-and-continue path is exercised.
+    */
+   png_set_benign_errors(png_ptr, 1);
+
+   memset(splt_entries, 0, sizeof splt_entries);
+   splt_entries[0].alpha = 0xffffU;
+   splt_entries[1].alpha = 0xffffU;
+
+   memset(entries, 0, sizeof entries);
+   /* Invalid: no name. */
+   entries[0].depth = 8;
+   entries[0].entries = splt_entries;
+   entries[0].nentries = 2;
+   /* Valid. */
+   entries[1].name = (png_charp)"valid_sPLT";
+   entries[1].depth = 8;
+   entries[1].entries = splt_entries;
+   entries[1].nentries = 2;
+   /* Invalid: negative entry count. */
+   entries[2].name = (png_charp)"invalid_sPLT";
+   entries[2].depth = 8;
+   entries[2].entries = splt_entries;
+   entries[2].nentries = -1;
+
+   png_set_sPLT(png_ptr, info_ptr, entries, 3);
+
+   got_num = png_get_sPLT(png_ptr, info_ptr, &got_spalettes);
+   if (got_spalettes == NULL || got_num != 1 ||
+       strcmp(got_spalettes[0].name, "valid_sPLT") != 0)
+   {
+      fprintf(stderr,
+          "pnggetset: sPLT valid entry after invalid one not added "
+          "(count %d)\n", got_num);
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+   return 0;
+#else
+   return 0;
+#endif /* PNG_BENIGN_ERRORS_SUPPORTED */
+}
+#endif /* PNG_sPLT_SUPPORTED */
+
+#ifdef PNG_sCAL_SUPPORTED
+/* Test: replacing an sCAL value installs the new strings.  (The old
+ * strings must also be freed; that is only observable under a leak
+ * checker.)
+ */
+static int
+test_scal_replace(void)
+{
+   png_structp png_ptr;
+   png_infop info_ptr;
+   int unit = 0;
+   char *swidth = NULL;
+   char *sheight = NULL;
+
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL);
+   if (png_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_write_struct failed\n");
+      return 1;
+   }
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_info_struct failed\n");
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      fprintf(stderr, "pnggetset: libpng error in test_scal_replace\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   png_set_sCAL_s(png_ptr, info_ptr, 1, "1.5", "2.5");
+   png_set_sCAL_s(png_ptr, info_ptr, 2, "3.5", "4.5");
+
+   if (png_get_sCAL_s(png_ptr, info_ptr, &unit, &swidth, &sheight) == 0 ||
+       unit != 2 || swidth == NULL || sheight == NULL ||
+       strcmp(swidth, "3.5") != 0 || strcmp(sheight, "4.5") != 0)
+   {
+      fprintf(stderr, "pnggetset: sCAL replace did not install new value\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+   return 0;
+}
+#endif /* PNG_sCAL_SUPPORTED */
+
+#ifdef PNG_tRNS_SUPPORTED
+/* Test: png_set_tRNS rejects counts that no buffer backs, leaving
+ * the previous state untouched.
+ */
+static int
+test_trns_invalid_count(void)
+{
+#ifdef PNG_BENIGN_ERRORS_SUPPORTED
+   png_structp png_ptr;
+   png_infop info_ptr;
+   png_byte trans_alpha[4] = { 0, 64, 128, 255 };
+   png_bytep got_alpha = NULL;
+   int num_trans = -1;
+
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL);
+   if (png_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_write_struct failed\n");
+      return 1;
+   }
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_info_struct failed\n");
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      fprintf(stderr, "pnggetset: libpng error in test_trns_invalid_count\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   png_set_benign_errors(png_ptr, 1);
+   png_set_IHDR(png_ptr, info_ptr, 1, 1, 8, PNG_COLOR_TYPE_PALETTE,
+       PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
+       PNG_FILTER_TYPE_DEFAULT);
+
+   /* Count beyond the structural maximum, with no data at all. */
+   png_set_tRNS(png_ptr, info_ptr, NULL, 300, NULL);
+   /* In-range count, but still no data to back it. */
+   png_set_tRNS(png_ptr, info_ptr, NULL, 4, NULL);
+   /* Negative count. */
+   png_set_tRNS(png_ptr, info_ptr, trans_alpha, -1, NULL);
+
+   if (png_get_tRNS(png_ptr, info_ptr, &got_alpha, &num_trans,
+          NULL) != 0)
+   {
+      fprintf(stderr,
+          "pnggetset: tRNS became valid after invalid counts\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   /* A valid call still works afterwards. */
+   png_set_tRNS(png_ptr, info_ptr, trans_alpha, 4, NULL);
+   if (png_get_tRNS(png_ptr, info_ptr, &got_alpha, &num_trans,
+          NULL) == 0 || got_alpha == NULL || num_trans != 4 ||
+       memcmp(got_alpha, trans_alpha, 4) != 0)
+   {
+      fprintf(stderr, "pnggetset: tRNS valid call after invalid failed\n");
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+   return 0;
+#else
+   return 0;
+#endif /* PNG_BENIGN_ERRORS_SUPPORTED */
+}
+#endif /* PNG_tRNS_SUPPORTED */
+
+#ifdef PNG_READ_QUANTIZE_SUPPORTED
+/* Test: png_set_quantize may be called more than once, in either
+ * mode, with different palette lengths.  (Leaks of the previous
+ * call's tables are only observable under a leak checker.)
+ */
+static int
+test_quantize_recall(void)
+{
+   png_structp png_ptr;
+   png_color palette[16];
+   int i;
+
+   for (i = 0; i < 16; i++)
+   {
+      palette[i].red = (png_byte)(i * 16);
+      palette[i].green = (png_byte)(i * 8);
+      palette[i].blue = (png_byte)(i * 4);
+   }
+
+   png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL);
+   if (png_ptr == NULL)
+   {
+      fprintf(stderr, "pnggetset: png_create_read_struct failed\n");
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      fprintf(stderr, "pnggetset: libpng error in test_quantize_recall\n");
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+
+   png_set_quantize(png_ptr, palette, 16, 16, NULL, 1);
+   png_set_quantize(png_ptr, palette, 8, 4, NULL, 1);
+   png_set_quantize(png_ptr, palette, 16, 8, NULL, 0);
+   png_set_quantize(png_ptr, palette, 4, 4, NULL, 0);
+   png_set_quantize(png_ptr, palette, 16, 16, NULL, 1);
+
+   png_destroy_read_struct(&png_ptr, NULL, NULL);
+   return 0;
+}
+#endif /* PNG_READ_QUANTIZE_SUPPORTED */
+
 int
 main(void)
 {
@@ -999,6 +1259,52 @@ main(void)
    printf("Testing png_set_quantize argument checks... ");
    fflush(stdout);
    if (test_quantize_arguments() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+
+   printf("Testing png_set_quantize re-call... ");
+   fflush(stdout);
+   if (test_quantize_recall() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#ifdef PNG_sPLT_SUPPORTED
+   printf("Testing sPLT invalid entry skip... ");
+   fflush(stdout);
+   if (test_splt_invalid_entry() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#ifdef PNG_sCAL_SUPPORTED
+   printf("Testing sCAL replace... ");
+   fflush(stdout);
+   if (test_scal_replace() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#ifdef PNG_tRNS_SUPPORTED
+   printf("Testing tRNS invalid count rejection... ");
+   fflush(stdout);
+   if (test_trns_invalid_count() != 0)
    {
       printf("FAIL\n");
       result = 1;

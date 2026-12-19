@@ -513,6 +513,20 @@ png_set_quantize(png_struct *png_ptr, png_color *palette,
           PNG_MAX_PALETTE_LENGTH);
       for (i = 0; i < PNG_MAX_PALETTE_LENGTH; i++)
          png_ptr->quantize_index[i] = (png_byte)i;
+
+      /* A previous full-quantize call may have left a palette_lookup
+       * behind; it must not be applied by this call.
+       */
+      png_free(png_ptr, png_ptr->palette_lookup);
+      png_ptr->palette_lookup = NULL;
+   }
+   else
+   {
+      /* Likewise, a previous partial-quantize call may have left a
+       * quantize_index behind.
+       */
+      png_free(png_ptr, png_ptr->quantize_index);
+      png_ptr->quantize_index = NULL;
    }
 
    if (num_palette > maximum_colors)
@@ -656,6 +670,8 @@ png_set_quantize(png_struct *png_ptr, png_color *palette,
          t = NULL;
 
          /* Initialize palette index arrays */
+         png_free(png_ptr, png_ptr->index_to_palette);
+         png_free(png_ptr, png_ptr->palette_to_index);
          png_ptr->index_to_palette = (png_byte *)png_malloc(png_ptr,
              (size_t)num_palette);
          png_ptr->palette_to_index = (png_byte *)png_malloc(png_ptr,
@@ -805,16 +821,27 @@ png_set_quantize(png_struct *png_ptr, png_color *palette,
       }
       num_palette = maximum_colors;
    }
+   /* Install an owned copy of the palette on every call, rather than
+    * aliasing the caller's pointer, so that png_read_destroy can free
+    * png_ptr->palette unconditionally.  On a re-call the copy must be
+    * replaced too: keeping the old palette while assigning the new
+    * num_palette below would leave the count and the buffer
+    * disagreeing.  The buffer always has PNG_MAX_PALETTE_LENGTH
+    * entries (see png_set_PLTE); zero the tail beyond num_palette.
+    */
    if (png_ptr->palette == NULL)
-   {
-      /* Allocate an owned copy rather than aliasing the caller's pointer,
-       * so that png_read_destroy can free png_ptr->palette unconditionally.
-       */
       png_ptr->palette = png_voidcast(png_colorp, png_calloc(png_ptr,
           PNG_MAX_PALETTE_LENGTH * (sizeof (png_color))));
+
+   if (png_ptr->palette != palette)
       memcpy(png_ptr->palette, palette, (unsigned int)num_palette *
           (sizeof (png_color)));
-   }
+
+   if (num_palette < PNG_MAX_PALETTE_LENGTH)
+      memset(png_ptr->palette + num_palette, 0,
+          (size_t)(PNG_MAX_PALETTE_LENGTH - num_palette) *
+          (sizeof (png_color)));
+
    png_ptr->num_palette = (png_uint_16)num_palette;
 
    if (full_quantize != 0)
@@ -828,6 +855,10 @@ png_set_quantize(png_struct *png_ptr, png_color *palette,
       int num_blue = (1 << PNG_QUANTIZE_BLUE_BITS);
       size_t num_entries = ((size_t)1 << total_bits);
 
+      /* Free any lookup table from a previous call; re-calls are
+       * allowed and must not leak.
+       */
+      png_free(png_ptr, png_ptr->palette_lookup);
       png_ptr->palette_lookup = (png_byte *)png_calloc(png_ptr, num_entries);
 
       distance = (png_byte *)png_malloc(png_ptr, num_entries);

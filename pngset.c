@@ -628,41 +628,54 @@ png_set_sCAL_s(const png_struct *png_ptr, png_info *info_ptr,
        sheight[0] == 45 /* '-' */ || !png_check_fp_string(sheight, lengthh))
       png_error(png_ptr, "Invalid sCAL height");
 
-   info_ptr->scal_unit = (png_byte)unit;
-
    ++lengthw;
-
-   png_debug1(3, "allocating unit for info (%u bytes)", (unsigned int)lengthw);
-
-   info_ptr->scal_s_width = png_voidcast(char *,
-       png_malloc_warn(png_ptr, lengthw));
-
-   if (info_ptr->scal_s_width == NULL)
-   {
-      png_warning(png_ptr, "Memory allocation failed while processing sCAL");
-
-      return;
-   }
-
-   memcpy(info_ptr->scal_s_width, swidth, lengthw);
-
    ++lengthh;
 
-   png_debug1(3, "allocating unit for info (%u bytes)", (unsigned int)lengthh);
-
-   info_ptr->scal_s_height = png_voidcast(char *,
-       png_malloc_warn(png_ptr, lengthh));
-
-   if (info_ptr->scal_s_height == NULL)
+   /* Build the new value first, so that replacing an existing sCAL
+    * neither leaks the old strings nor, on allocation failure, leaves
+    * a NULL string installed with the valid bit still set.  On failure
+    * the previous value (if any) remains untouched and consistent.
+    */
    {
-      png_free(png_ptr, info_ptr->scal_s_width);
-      info_ptr->scal_s_width = NULL;
+      char *new_width;
+      char *new_height;
 
-      png_warning(png_ptr, "Memory allocation failed while processing sCAL");
-      return;
+      png_debug1(3, "allocating unit for info (%u bytes)",
+          (unsigned int)lengthw);
+
+      new_width = png_voidcast(char *, png_malloc_warn(png_ptr, lengthw));
+
+      if (new_width == NULL)
+      {
+         png_warning(png_ptr,
+             "Memory allocation failed while processing sCAL");
+         return;
+      }
+
+      memcpy(new_width, swidth, lengthw);
+
+      png_debug1(3, "allocating unit for info (%u bytes)",
+          (unsigned int)lengthh);
+
+      new_height = png_voidcast(char *, png_malloc_warn(png_ptr, lengthh));
+
+      if (new_height == NULL)
+      {
+         png_free(png_ptr, new_width);
+
+         png_warning(png_ptr,
+             "Memory allocation failed while processing sCAL");
+         return;
+      }
+
+      memcpy(new_height, sheight, lengthh);
+
+      png_free_data(png_ptr, info_ptr, PNG_FREE_SCAL, 0);
+
+      info_ptr->scal_unit = (png_byte)unit;
+      info_ptr->scal_s_width = new_width;
+      info_ptr->scal_s_height = new_height;
    }
-
-   memcpy(info_ptr->scal_s_height, sheight, lengthh);
 
    info_ptr->free_me |= PNG_FREE_SCAL;
    info_ptr->valid |= PNG_INFO_sCAL;
@@ -1186,6 +1199,27 @@ png_set_tRNS(png_struct *png_ptr, png_info *info_ptr,
 
       return;
 
+   /* Validate before mutating any state, so that the stored count,
+    * buffer and valid bit can never disagree: an out-of-range count,
+    * or a non-zero count with neither an alpha buffer nor a
+    * transparency color to back it, is an application error and
+    * leaves the previous state untouched.
+    */
+   if (num_trans < 0 || num_trans > PNG_MAX_PALETTE_LENGTH)
+   {
+      png_app_error(png_ptr, "png_set_tRNS: invalid number of "
+          "transparency values");
+      return;
+   }
+
+   if (trans_alpha == NULL && trans_color == NULL && num_trans != 0 &&
+       info_ptr->trans_alpha == NULL)
+   {
+      png_app_error(png_ptr, "png_set_tRNS: transparency count without "
+          "transparency data");
+      return;
+   }
+
    if (trans_alpha != NULL)
    {
        /* Snapshot the caller's trans_alpha before freeing, in case it
@@ -1255,7 +1289,8 @@ png_set_tRNS(png_struct *png_ptr, png_info *info_ptr,
 
       info_ptr->trans_color = *trans_color;
 
-      if (num_trans == 0)
+      if (num_trans == 0 ||
+          (trans_alpha == NULL && info_ptr->trans_alpha == NULL))
          num_trans = 1;
    }
 
@@ -1319,11 +1354,16 @@ png_set_sPLT(const png_struct *png_ptr,
       size_t length;
 
       /* Skip invalid input entries */
-      if (entries->name == NULL || entries->entries == NULL)
+      if (entries->name == NULL || entries->entries == NULL ||
+          entries->nentries < 0)
       {
          /* png_handle_sPLT doesn't do this, so this is an app error */
          png_app_error(png_ptr, "png_set_sPLT: invalid sPLT");
-         /* Just skip the invalid entry */
+         /* Skip the invalid entry, advancing to the next one so that
+          * later valid entries are still added.  The out pointer and
+          * out count do not advance, so nothing is added for it.
+          */
+         ++entries;
          continue;
       }
 
