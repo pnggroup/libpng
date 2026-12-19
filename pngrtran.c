@@ -2254,8 +2254,15 @@ defined(PNG_READ_USER_TRANSFORM_SUPPORTED)
    }
 #endif
 
-   info_ptr->pixel_depth = (png_byte)(info_ptr->channels *
-       info_ptr->bit_depth);
+   {
+      unsigned int pixel_depth = (unsigned int)info_ptr->channels *
+          (unsigned int)info_ptr->bit_depth;
+
+      if (pixel_depth > 255U)
+         png_error(png_ptr, "invalid user transform pixel depth");
+
+      info_ptr->pixel_depth = (png_byte)pixel_depth;
+   }
 
    /* The public info structure continues to describe the IHDR canvas. */
    info_ptr->rowbytes = PNG_ROWBYTES(info_ptr->pixel_depth, info_ptr->width);
@@ -5135,8 +5142,15 @@ png_do_read_transformations(png_struct *png_ptr, png_row_info *row_info)
       if (png_ptr->user_transform_channels != 0)
          row_info->channels = png_ptr->user_transform_channels;
 #endif
-      row_info->pixel_depth = (png_byte)(row_info->bit_depth *
-          row_info->channels);
+      {
+         unsigned int pixel_depth = (unsigned int)row_info->bit_depth *
+             (unsigned int)row_info->channels;
+
+         if (pixel_depth > 255U)
+            png_error(png_ptr, "invalid user transform pixel depth");
+
+         row_info->pixel_depth = (png_byte)pixel_depth;
+      }
 
       row_info->rowbytes = PNG_ROWBYTES(row_info->pixel_depth, row_info->width);
    }
