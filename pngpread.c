@@ -23,6 +23,7 @@
 #define PNG_READ_DONE_MODE  6
 #define PNG_READ_iTXt_MODE  7
 #define PNG_ERROR_MODE      8
+#define PNG_DISCARD_CHUNK   0x40000U /* streaming discard of oversize chunk */
 
 #define PNG_PUSH_SAVE_BUFFER_IF_FULL \
 if (png_ptr->push_length + 4 > png_ptr->buffer_size) \
@@ -339,6 +340,29 @@ png_push_read_chunk(png_struct *png_ptr, png_info *info_ptr)
       png_ptr->mode |= PNG_HAVE_CHUNK_AFTER_IDAT | PNG_AFTER_IDAT;
    }
 
+   /* A non-IDAT chunk larger than the chunk malloc limit will be ignored
+    * by its handler (see png_set_chunk_malloc_max), so do not buffer it
+    * whole first: stream it through the IDAT consumption path in discard
+    * mode, calculating the CRC as the bytes pass.  Buffering it would let
+    * a single ancillary chunk allocate far beyond the configured limit
+    * (up to the 2^31-1 chunk length) in progressive mode, unlike the
+    * sequential reader which skips such chunks in fixed-size pieces. */
+   if (chunk_name != png_IDAT && chunk_name != png_IHDR &&
+       chunk_name != png_IEND && chunk_name != png_PLTE &&
+#ifdef PNG_READ_APNG_SUPPORTED
+       chunk_name != png_acTL && chunk_name != png_fcTL &&
+       chunk_name != png_fdAT &&
+#endif
+       PNG_CHUNK_ANCILLARY(chunk_name) &&
+       (size_t)png_ptr->push_length > png_chunk_max(png_ptr))
+   {
+      png_chunk_warning(png_ptr, "chunk too large to be stored");
+      png_ptr->idat_size = png_ptr->push_length;
+      png_ptr->mode |= PNG_DISCARD_CHUNK;
+      png_ptr->process_mode = PNG_READ_IDAT_MODE;
+      return;
+   }
+
    if (chunk_name == png_IHDR)
    {
       if (png_ptr->push_length != 13)
@@ -492,6 +516,12 @@ png_push_save_buffer(png_struct *png_ptr)
       }
 
       new_max = png_ptr->save_buffer_size + png_ptr->current_buffer_size + 256;
+      /* Grow geometrically: growing by only the bytes just fed makes
+       * feeding a large chunk in small pieces quadratic (each feed
+       * reallocates and copies everything buffered so far). */
+      if (new_max < png_ptr->save_buffer_max * 2 &&
+          png_ptr->save_buffer_max <= PNG_SIZE_MAX / 2)
+         new_max = png_ptr->save_buffer_max * 2;
       old_buffer = png_ptr->save_buffer;
       png_ptr->save_buffer = (png_byte *)png_malloc_warn(png_ptr,
           (size_t)new_max);
@@ -629,7 +659,8 @@ png_push_read_IDAT(png_struct *png_ptr)
 
       png_calculate_crc(png_ptr, png_ptr->save_buffer_ptr, save_size);
 
-      png_process_IDAT_data(png_ptr, png_ptr->save_buffer_ptr, save_size);
+      if ((png_ptr->mode & PNG_DISCARD_CHUNK) == 0)
+         png_process_IDAT_data(png_ptr, png_ptr->save_buffer_ptr, save_size);
 
       png_ptr->idat_size -= idat_size;
       png_ptr->buffer_size -= save_size;
@@ -655,7 +686,8 @@ png_push_read_IDAT(png_struct *png_ptr)
 
       png_calculate_crc(png_ptr, png_ptr->current_buffer_ptr, save_size);
 
-      png_process_IDAT_data(png_ptr, png_ptr->current_buffer_ptr, save_size);
+      if ((png_ptr->mode & PNG_DISCARD_CHUNK) == 0)
+         png_process_IDAT_data(png_ptr, png_ptr->current_buffer_ptr, save_size);
 
       png_ptr->idat_size -= idat_size;
       png_ptr->buffer_size -= save_size;
@@ -668,7 +700,13 @@ png_push_read_IDAT(png_struct *png_ptr)
       PNG_PUSH_SAVE_BUFFER_IF_LT(4)
       png_crc_finish(png_ptr, 0);
       png_ptr->mode &= ~PNG_HAVE_CHUNK_HEADER;
-      png_ptr->mode |= PNG_AFTER_IDAT;
+      if ((png_ptr->mode & PNG_DISCARD_CHUNK) != 0)
+      {
+         png_ptr->mode &= ~PNG_DISCARD_CHUNK;
+         png_ptr->process_mode = PNG_READ_CHUNK_MODE;
+      }
+      else
+         png_ptr->mode |= PNG_AFTER_IDAT;
 
       /* This is the end of an IDAT or fdAT chunk, but not necessarily
        * the end of the zstream.  The next chunk may continue the zstream,
