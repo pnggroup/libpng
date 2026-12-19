@@ -1211,6 +1211,11 @@ png_init_palette_transformations(png_struct *png_ptr)
          png_ptr->transformations &= ~(PNG_COMPOSE | PNG_BACKGROUND_EXPAND);
    }
 
+   if (png_ptr->palette == NULL &&
+       ((png_ptr->transformations & PNG_EXPAND) != 0 ||
+       (png_ptr->transformations & PNG_COMPOSE) != 0))
+      png_error(png_ptr, "Palette is NULL in indexed image");
+
 #if defined(PNG_READ_EXPAND_SUPPORTED) && defined(PNG_READ_BACKGROUND_SUPPORTED)
    /* png_set_background handling - deals with the complexity of whether the
     * background color is in the file format or the screen format in the case

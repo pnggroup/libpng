@@ -910,6 +910,204 @@ test_quantize_arguments(void)
 }
 #endif /* PNG_READ_QUANTIZE_SUPPORTED */
 
+#if defined(PNG_HANDLE_AS_UNKNOWN_SUPPORTED) && \
+    defined(PNG_READ_EXPAND_SUPPORTED) && \
+    defined(PNG_SEQUENTIAL_READ_SUPPORTED)
+#ifdef PNG_PROGRESSIVE_READ_SUPPORTED
+static void PNGCBAPI
+prog_info_expand(png_structp png_ptr, png_infop info_ptr)
+{
+   (void)info_ptr;
+   png_set_palette_to_rgb(png_ptr);
+   png_start_read_image(png_ptr);
+}
+
+static void PNGCBAPI
+prog_row_noop(png_structp png_ptr, png_bytep new_row, png_uint_32 row_num,
+    int pass)
+{
+   (void)png_ptr;
+   (void)new_row;
+   (void)row_num;
+   (void)pass;
+}
+#endif
+
+static void PNGCBAPI
+silent_error_fn(png_structp png_ptr, png_const_charp msg)
+{
+   (void)msg;
+   png_longjmp(png_ptr, 1);
+}
+
+static void PNGCBAPI
+silent_warn_fn(png_structp png_ptr, png_const_charp msg)
+{
+   (void)png_ptr;
+   (void)msg;
+}
+
+/* Test: expanding an indexed PNG whose PLTE was handled as unknown must
+ * raise png_error even when optional png_read_update_info() is omitted,
+ * while reading raw indices without expansion still succeeds.
+ */
+static int
+test_plte_unknown_expand(void)
+{
+   static const png_byte plte_chunk[5] = { 80, 76, 84, 69, 0 };
+   mem_buf buf;
+   png_structp png_ptr;
+   png_infop info_ptr;
+   png_byte row[4];
+   int got_error;
+
+   buf.len = 0;
+   buf.pos = 0;
+
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL);
+   if (png_ptr == NULL)
+      return 1;
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+
+   png_set_write_fn(png_ptr, &buf, mem_write, mem_flush);
+   png_set_IHDR(png_ptr, info_ptr, 1, 1, 8, PNG_COLOR_TYPE_PALETTE,
+       PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE,
+       PNG_FILTER_TYPE_BASE);
+   png_set_PLTE(png_ptr, info_ptr,
+       (png_colorp)plte_sync_original, PLTE_SYNC_NPALETTE);
+   png_write_info(png_ptr, info_ptr);
+   row[0] = 0;
+   png_write_row(png_ptr, row);
+   png_write_end(png_ptr, info_ptr);
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+
+   /* Case 1: sequential read + palette expansion without update_info. */
+   buf.pos = 0;
+   got_error = 0;
+   png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+       NULL, silent_error_fn, NULL);
+   if (png_ptr == NULL)
+      return 1;
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+      got_error = 1;
+   else
+   {
+      png_set_read_fn(png_ptr, &buf, mem_read);
+      png_set_keep_unknown_chunks(png_ptr, PNG_HANDLE_CHUNK_ALWAYS,
+          plte_chunk, 1);
+      png_read_info(png_ptr, info_ptr);
+      png_set_palette_to_rgb(png_ptr);
+      png_read_row(png_ptr, row, NULL);
+   }
+
+   png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+   if (!got_error)
+   {
+      fprintf(stderr,
+          "pnggetset: expected png_error for sequential expand without PLTE\n");
+      return 1;
+   }
+
+#ifdef PNG_PROGRESSIVE_READ_SUPPORTED
+   /* Case 2: progressive read + palette expansion without update_info. */
+   got_error = 0;
+   png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+       NULL, silent_error_fn, NULL);
+   if (png_ptr == NULL)
+      return 1;
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+      got_error = 1;
+   else
+   {
+      png_set_progressive_read_fn(png_ptr, NULL, prog_info_expand,
+          prog_row_noop, NULL);
+      png_set_keep_unknown_chunks(png_ptr, PNG_HANDLE_CHUNK_ALWAYS,
+          plte_chunk, 1);
+      png_process_data(png_ptr, info_ptr, buf.data, buf.len);
+   }
+
+   png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+   if (!got_error)
+   {
+      fprintf(stderr,
+          "pnggetset: expected png_error for progressive expand without "
+          "PLTE\n");
+      return 1;
+   }
+#endif
+
+   /* Case 3: control - raw index read without expansion must succeed. */
+   buf.pos = 0;
+   png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, silent_warn_fn);
+   if (png_ptr == NULL)
+      return 1;
+
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      fprintf(stderr,
+          "pnggetset: raw index read with unknown PLTE failed unexpectedly\n");
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+      return 1;
+   }
+
+   png_set_read_fn(png_ptr, &buf, mem_read);
+   png_set_keep_unknown_chunks(png_ptr, PNG_HANDLE_CHUNK_ALWAYS,
+       plte_chunk, 1);
+   png_read_info(png_ptr, info_ptr);
+   row[0] = 0xff;
+   png_read_row(png_ptr, row, NULL);
+   png_read_end(png_ptr, NULL);
+   png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+
+   if (row[0] != 0)
+   {
+      fprintf(stderr,
+          "pnggetset: raw index read returned %u, expected 0\n",
+          (unsigned)row[0]);
+      return 1;
+   }
+
+   return 0;
+}
+#endif /* HANDLE_AS_UNKNOWN && READ_EXPAND && SEQUENTIAL_READ */
+
 int
 main(void)
 {
@@ -999,6 +1197,20 @@ main(void)
    printf("Testing png_set_quantize argument checks... ");
    fflush(stdout);
    if (test_quantize_arguments() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#if defined(PNG_HANDLE_AS_UNKNOWN_SUPPORTED) && \
+    defined(PNG_READ_EXPAND_SUPPORTED) && \
+    defined(PNG_SEQUENTIAL_READ_SUPPORTED)
+   printf("Testing unknown PLTE with palette expansion... ");
+   fflush(stdout);
+   if (test_plte_unknown_expand() != 0)
    {
       printf("FAIL\n");
       result = 1;
