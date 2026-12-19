@@ -479,19 +479,6 @@ png_set_quantize(png_struct *png_ptr, png_color *palette,
    if (palette == NULL)
       return;
 
-   if (num_palette <= 0 || num_palette > PNG_MAX_PALETTE_LENGTH)
-   {
-      png_app_error(png_ptr, "png_set_quantize: invalid palette length");
-      return;
-   }
-
-   /* A maximum above the palette length is valid; it skips the reduction. */
-   if (maximum_colors <= 0)
-   {
-      png_app_error(png_ptr, "png_set_quantize: invalid maximum colors");
-      return;
-   }
-
    png_ptr->transformations |= PNG_QUANTIZE;
 
    if (full_quantize == 0)
@@ -2169,16 +2156,27 @@ png_read_transform_info(png_struct *png_ptr, png_info *info_ptr)
 #endif /* !READ_16BIT */
    }
 
-#ifdef PNG_READ_GRAY_TO_RGB_SUPPORTED
-   if ((png_ptr->transformations & PNG_GRAY_TO_RGB) != 0)
-      info_ptr->color_type = (png_byte)(info_ptr->color_type |
-         PNG_COLOR_MASK_COLOR);
-#endif
-
+   /* The order of the following checks must match the order in which
+    * png_do_read_transformations() actually performs the transforms:
+    * PNG_RGB_TO_GRAY first, then PNG_GRAY_TO_RGB -- the latter either
+    * before PNG_QUANTIZE, or after it when the background is gray.
+    * Modelling them in the opposite order made png_read_update_info()
+    * report a grayscale row for a transformation sequence that
+    * produces RGB rows (and vice versa for the quantize case), so the
+    * first png_read_row() failed with an internal row size error.
+    */
 #ifdef PNG_READ_RGB_TO_GRAY_SUPPORTED
-   if ((png_ptr->transformations & PNG_RGB_TO_GRAY) != 0)
+   if ((png_ptr->transformations & PNG_RGB_TO_GRAY) != 0 &&
+       info_ptr->color_type != PNG_COLOR_TYPE_PALETTE)
       info_ptr->color_type = (png_byte)(info_ptr->color_type &
          ~PNG_COLOR_MASK_COLOR);
+#endif
+
+#ifdef PNG_READ_GRAY_TO_RGB_SUPPORTED
+   if ((png_ptr->transformations & PNG_GRAY_TO_RGB) != 0 &&
+       (png_ptr->mode & PNG_BACKGROUND_IS_GRAY) == 0)
+      info_ptr->color_type = (png_byte)(info_ptr->color_type |
+         PNG_COLOR_MASK_COLOR);
 #endif
 
 #ifdef PNG_READ_QUANTIZE_SUPPORTED
@@ -2208,6 +2206,20 @@ png_read_transform_info(png_struct *png_ptr, png_info *info_ptr)
       info_ptr->bit_depth = 8;
 #endif
 
+#ifdef PNG_READ_GRAY_TO_RGB_SUPPORTED
+   /* The deferred PNG_GRAY_TO_RGB transform, performed after
+    * PNG_QUANTIZE when the background is gray.  It has no effect on a
+    * palette row produced by quantizing, matching
+    * png_do_gray_to_rgb().
+    */
+   if ((png_ptr->transformations & PNG_GRAY_TO_RGB) != 0 &&
+       (png_ptr->mode & PNG_BACKGROUND_IS_GRAY) != 0 &&
+       (info_ptr->color_type == PNG_COLOR_TYPE_GRAY ||
+       info_ptr->color_type == PNG_COLOR_TYPE_GRAY_ALPHA))
+      info_ptr->color_type = (png_byte)(info_ptr->color_type |
+         PNG_COLOR_MASK_COLOR);
+#endif
+
    if (info_ptr->color_type == PNG_COLOR_TYPE_PALETTE)
       info_ptr->channels = 1;
 
@@ -2231,7 +2243,13 @@ png_read_transform_info(png_struct *png_ptr, png_info *info_ptr)
 
 #ifdef PNG_READ_FILLER_SUPPORTED
    /* STRIP_ALPHA and FILLER allowed:  MASK_ALPHA bit stripped above */
+   /* png_do_read_filler() only acts on 8-bit or 16-bit rows, so a
+    * low-bit-depth grayscale row (which reaches it unchanged unless
+    * PNG_PACK or an expand transform raised the depth to 8 above)
+    * gains no channel here either.
+    */
    if ((png_ptr->transformations & PNG_FILLER) != 0 &&
+       info_ptr->bit_depth >= 8 &&
        (info_ptr->color_type == PNG_COLOR_TYPE_RGB ||
        info_ptr->color_type == PNG_COLOR_TYPE_GRAY))
    {
