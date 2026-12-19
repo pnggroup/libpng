@@ -1092,16 +1092,16 @@ static png_handle_result_code
 png_handle_gAMA(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
    png_uint_32 ugamma;
-   png_byte buf[4];
+   png_gAMA_data gamma;
 
    png_debug(1, "in png_handle_gAMA");
 
-   png_crc_read(png_ptr, buf, 4);
+   png_crc_read(png_ptr, gamma, sizeof gamma);
 
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
 
-   ugamma = png_get_uint_32(buf);
+   ugamma = png_get_uint_32(gamma);
 
    if (ugamma > PNG_UINT_31_MAX)
    {
@@ -1218,23 +1218,23 @@ png_handle_cHRM(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
    int error = 0;
    png_xy xy;
-   png_byte buf[32];
+   png_cHRM_data chunk;
 
    png_debug(1, "in png_handle_cHRM");
 
-   png_crc_read(png_ptr, buf, 32);
+   png_crc_read(png_ptr, (png_byte *)&chunk, sizeof chunk);
 
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
 
-   xy.whitex = png_get_int_32_checked(buf +  0, &error);
-   xy.whitey = png_get_int_32_checked(buf +  4, &error);
-   xy.redx   = png_get_int_32_checked(buf +  8, &error);
-   xy.redy   = png_get_int_32_checked(buf + 12, &error);
-   xy.greenx = png_get_int_32_checked(buf + 16, &error);
-   xy.greeny = png_get_int_32_checked(buf + 20, &error);
-   xy.bluex  = png_get_int_32_checked(buf + 24, &error);
-   xy.bluey  = png_get_int_32_checked(buf + 28, &error);
+   xy.whitex = png_get_int_32_checked(chunk.white_x, &error);
+   xy.whitey = png_get_int_32_checked(chunk.white_y, &error);
+   xy.redx   = png_get_int_32_checked(chunk.red_x, &error);
+   xy.redy   = png_get_int_32_checked(chunk.red_y, &error);
+   xy.greenx = png_get_int_32_checked(chunk.green_x, &error);
+   xy.greeny = png_get_int_32_checked(chunk.green_y, &error);
+   xy.bluex  = png_get_int_32_checked(chunk.blue_x, &error);
+   xy.bluey  = png_get_int_32_checked(chunk.blue_y, &error);
 
    if (error)
    {
@@ -1271,11 +1271,11 @@ png_handle_cHRM(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 static png_handle_result_code /* PRIVATE */
 png_handle_sRGB(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
-   png_byte intent;
+   png_sRGB_data intent;
 
    png_debug(1, "in png_handle_sRGB");
 
-   png_crc_read(png_ptr, &intent, 1);
+   png_crc_read(png_ptr, &intent, sizeof intent);
 
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
@@ -1867,16 +1867,18 @@ png_handle_bKGD(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 static png_handle_result_code /* PRIVATE */
 png_handle_cICP(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
-   png_byte buf[4];
+   png_cICP_data chunk;
 
    png_debug(1, "in png_handle_cICP");
 
-   png_crc_read(png_ptr, buf, 4);
+   png_crc_read(png_ptr, (png_byte *)&chunk, sizeof chunk);
 
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
 
-   png_set_cICP(png_ptr, info_ptr, buf[0], buf[1],  buf[2], buf[3]);
+   png_set_cICP(png_ptr, info_ptr, chunk.colour_primaries,
+         chunk.transfer_function, chunk.matrix_coefficients,
+         chunk.video_full_range_flag);
 
    /* We only use 'chromaticities' for RGB to gray */
 #  ifdef PNG_READ_RGB_TO_GRAY_SUPPORTED
@@ -1906,18 +1908,18 @@ png_handle_cICP(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 static png_handle_result_code /* PRIVATE */
 png_handle_cLLI(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
-   png_byte buf[8];
+   png_cLLI_data chunk;
 
    png_debug(1, "in png_handle_cLLI");
 
-   png_crc_read(png_ptr, buf, 8);
+   png_crc_read(png_ptr, (png_byte *)&chunk, sizeof chunk);
 
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
 
    /* The error checking happens here, this puts it in just one place: */
-   png_set_cLLI_fixed(png_ptr, info_ptr, png_get_uint_32(buf),
-         png_get_uint_32(buf+4));
+   png_set_cLLI_fixed(png_ptr, info_ptr, png_get_uint_32(chunk.max_cll),
+         png_get_uint_32(chunk.max_fall));
    return handled_ok;
    PNG_UNUSED(length)
 }
@@ -1930,11 +1932,11 @@ static png_handle_result_code /* PRIVATE */
 png_handle_mDCV(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
    png_xy chromaticities;
-   png_byte buf[24];
+   png_mDCV_data chunk;
 
    png_debug(1, "in png_handle_mDCV");
 
-   png_crc_read(png_ptr, buf, 24);
+   png_crc_read(png_ptr, (png_byte *)&chunk, sizeof chunk);
 
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
@@ -1950,22 +1952,22 @@ png_handle_mDCV(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
     * stored in four bytes.  This is very, very confusing.  These APIs remove
     * the confusion by copying the existing, well established, API.
     */
-   chromaticities.redx   = png_get_uint_16(buf+ 0U) << 1; /* red x */
-   chromaticities.redy   = png_get_uint_16(buf+ 2U) << 1; /* red y */
-   chromaticities.greenx = png_get_uint_16(buf+ 4U) << 1; /* green x */
-   chromaticities.greeny = png_get_uint_16(buf+ 6U) << 1; /* green y */
-   chromaticities.bluex  = png_get_uint_16(buf+ 8U) << 1; /* blue x */
-   chromaticities.bluey  = png_get_uint_16(buf+10U) << 1; /* blue y */
-   chromaticities.whitex = png_get_uint_16(buf+12U) << 1; /* white x */
-   chromaticities.whitey = png_get_uint_16(buf+14U) << 1; /* white y */
+   chromaticities.redx   = png_get_uint_16(chunk.red_x) << 1;
+   chromaticities.redy   = png_get_uint_16(chunk.red_y) << 1;
+   chromaticities.greenx = png_get_uint_16(chunk.green_x) << 1;
+   chromaticities.greeny = png_get_uint_16(chunk.green_y) << 1;
+   chromaticities.bluex  = png_get_uint_16(chunk.blue_x) << 1;
+   chromaticities.bluey  = png_get_uint_16(chunk.blue_y) << 1;
+   chromaticities.whitex = png_get_uint_16(chunk.white_x) << 1;
+   chromaticities.whitey = png_get_uint_16(chunk.white_y) << 1;
 
    png_set_mDCV_fixed(png_ptr, info_ptr,
          chromaticities.whitex, chromaticities.whitey,
          chromaticities.redx, chromaticities.redy,
          chromaticities.greenx, chromaticities.greeny,
          chromaticities.bluex, chromaticities.bluey,
-         png_get_uint_32(buf+16U), /* peak luminance */
-         png_get_uint_32(buf+20U));/* minimum perceivable luminance */
+         png_get_uint_32(chunk.max_luminance),
+         png_get_uint_32(chunk.min_luminance));
 
    /* We only use 'chromaticities' for RGB to gray */
 #  ifdef PNG_READ_RGB_TO_GRAY_SUPPORTED
@@ -2071,20 +2073,20 @@ png_handle_hIST(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 static png_handle_result_code /* PRIVATE */
 png_handle_pHYs(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
-   png_byte buf[9];
+   png_pHYs_data chunk;
    png_uint_32 res_x, res_y;
    int unit_type;
 
    png_debug(1, "in png_handle_pHYs");
 
-   png_crc_read(png_ptr, buf, 9);
+   png_crc_read(png_ptr, (png_byte *)&chunk, sizeof chunk);
 
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
 
-   res_x = png_get_uint_32(buf);
-   res_y = png_get_uint_32(buf + 4);
-   unit_type = buf[8];
+   res_x = png_get_uint_32(chunk.pixels_per_unit_x);
+   res_y = png_get_uint_32(chunk.pixels_per_unit_y);
+   unit_type = chunk.unit_type;
    png_set_pHYs(png_ptr, info_ptr, res_x, res_y, unit_type);
    return handled_ok;
    PNG_UNUSED(length)
@@ -2097,20 +2099,20 @@ png_handle_pHYs(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 static png_handle_result_code /* PRIVATE */
 png_handle_oFFs(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
-   png_byte buf[9];
+   png_oFFs_data chunk;
    png_int_32 offset_x, offset_y;
    int unit_type;
 
    png_debug(1, "in png_handle_oFFs");
 
-   png_crc_read(png_ptr, buf, 9);
+   png_crc_read(png_ptr, (png_byte *)&chunk, sizeof chunk);
 
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
 
-   offset_x = png_get_int_32(buf);
-   offset_y = png_get_int_32(buf + 4);
-   unit_type = buf[8];
+   offset_x = png_get_int_32(chunk.offset_x);
+   offset_y = png_get_int_32(chunk.offset_y);
+   unit_type = chunk.unit_type;
    png_set_oFFs(png_ptr, info_ptr, offset_x, offset_y, unit_type);
    return handled_ok;
    PNG_UNUSED(length)
@@ -2322,7 +2324,7 @@ png_handle_sCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 static png_handle_result_code /* PRIVATE */
 png_handle_tIME(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
-   png_byte buf[7];
+   png_tIME_data chunk;
    png_time mod_time;
 
    png_debug(1, "in png_handle_tIME");
@@ -2334,17 +2336,17 @@ png_handle_tIME(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    if ((png_ptr->mode & PNG_HAVE_IDAT) != 0)
       png_ptr->mode |= PNG_AFTER_IDAT;
 
-   png_crc_read(png_ptr, buf, 7);
+   png_crc_read(png_ptr, (png_byte *)&chunk, sizeof chunk);
 
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
 
-   mod_time.second = buf[6];
-   mod_time.minute = buf[5];
-   mod_time.hour = buf[4];
-   mod_time.day = buf[3];
-   mod_time.month = buf[2];
-   mod_time.year = png_get_uint_16(buf);
+   mod_time.second = chunk.second;
+   mod_time.minute = chunk.minute;
+   mod_time.hour = chunk.hour;
+   mod_time.day = chunk.day;
+   mod_time.month = chunk.month;
+   mod_time.year = png_get_uint_16(chunk.year);
 
    png_set_tIME(png_ptr, info_ptr, &mod_time);
    return handled_ok;
@@ -3210,15 +3212,15 @@ read_chunks[PNG_INDEX_unknown] =
 #  define CDIEND  NoCheck,    0U,      0, aIDAT,        0
       /* Historically data was allowed in IEND */
 #  define CDtRNS     256U,    0U,  hIDAT, hIHDR,        0
-#  define CDcHRM      32U,   32U,   hCOL, hIHDR,        0
-#  define CDgAMA       4U,    4U,   hCOL, hIHDR,        0
+#  define CDcHRM   Fixed(cHRM),   hCOL, hIHDR,        0
+#  define CDgAMA   Fixed(gAMA),   hCOL, hIHDR,        0
 #  define CDiCCP  NoCheck, LKMin,   hCOL, hIHDR,        0
 #  define CDsBIT       4U,    1U,   hCOL, hIHDR,        0
-#  define CDsRGB       1U,    1U,   hCOL, hIHDR,        0
-#  define CDcICP       4U,    4U,   hCOL, hIHDR,        0
-#  define CDmDCV      24U,   24U,   hCOL, hIHDR,        0
+#  define CDsRGB   Fixed(sRGB),   hCOL, hIHDR,        0
+#  define CDcICP   Fixed(cICP),   hCOL, hIHDR,        0
+#  define CDmDCV   Fixed(mDCV),   hCOL, hIHDR,        0
 #  define CDeXIf    Limit,    4U,      0, hIHDR,        0
-#  define CDcLLI       8U,    8U,   hCOL, hIHDR,        0
+#  define CDcLLI   Fixed(cLLI),   hCOL, hIHDR,        0
 #  define CDtEXt  NoCheck,    2U,      0, hIHDR,        1
       /* Allocates 'length+1'; checked in the handler */
 #  define CDzTXt    Limit, LKMin,      0, hIHDR,        1
@@ -3226,15 +3228,15 @@ read_chunks[PNG_INDEX_unknown] =
       /* Allocates 'length+1'; checked in the handler */
 #  define CDbKGD       6U,    1U,  hIDAT, hIHDR,        0
 #  define CDhIST    1024U,    0U,  hIDAT, hPLTE,        0
-#  define CDpHYs       9U,    9U,  hIDAT, hIHDR,        0
+#  define CDpHYs   Fixed(pHYs),  hIDAT, hIHDR,        0
 #  define CDsPLT  NoCheck,    3U,  hIDAT, hIHDR,        1
       /* Allocates 'length+1'; checked in the handler */
-#  define CDtIME       7U,    7U,      0, hIHDR,        0
+#  define CDtIME   Fixed(tIME),      0, hIHDR,        0
 #  define CDacTL       8U,    8U,  hIDAT, hIHDR,        0
 #  define CDfcTL      25U,   26U,      0, hIHDR,        1
 #  define CDfdAT    Limit,    4U,  hIDAT, hIHDR,        1
    /* Supported chunks from PNG extensions 1.5.0, NYI so limit */
-#  define CDoFFs       9U,    9U,  hIDAT, hIHDR,        0
+#  define CDoFFs   Fixed(oFFs),  hIDAT, hIHDR,        0
 #  define CDpCAL  NoCheck,   14U,  hIDAT, hIHDR,        0
       /* Allocates 'length+1'; checked in the handler */
 #  define CDsCAL    Limit,    4U,  hIDAT, hIHDR,        0

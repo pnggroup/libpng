@@ -823,6 +823,80 @@ typedef struct png_IHDR_data
 } png_IHDR_data;
 PNG_CHECK_CHUNK_SIZE(png_IHDR_data, 13);
 
+typedef struct png_cHRM_data
+{
+   png_byte white_x[4];
+   png_byte white_y[4];
+   png_byte red_x[4];
+   png_byte red_y[4];
+   png_byte green_x[4];
+   png_byte green_y[4];
+   png_byte blue_x[4];
+   png_byte blue_y[4];
+} png_cHRM_data;
+PNG_CHECK_CHUNK_SIZE(png_cHRM_data, 32);
+
+typedef png_byte png_gAMA_data[4];
+typedef png_byte png_sRGB_data;
+
+typedef struct png_cICP_data
+{
+   png_byte colour_primaries;
+   png_byte transfer_function;
+   png_byte matrix_coefficients;
+   png_byte video_full_range_flag;
+} png_cICP_data;
+PNG_CHECK_CHUNK_SIZE(png_cICP_data, 4);
+
+typedef struct png_cLLI_data
+{
+   png_byte max_cll[4];
+   png_byte max_fall[4];
+} png_cLLI_data;
+PNG_CHECK_CHUNK_SIZE(png_cLLI_data, 8);
+
+typedef struct png_mDCV_data
+{
+   png_byte red_x[2];
+   png_byte red_y[2];
+   png_byte green_x[2];
+   png_byte green_y[2];
+   png_byte blue_x[2];
+   png_byte blue_y[2];
+   png_byte white_x[2];
+   png_byte white_y[2];
+   png_byte max_luminance[4];
+   png_byte min_luminance[4];
+} png_mDCV_data;
+PNG_CHECK_CHUNK_SIZE(png_mDCV_data, 24);
+
+typedef struct png_pHYs_data
+{
+   png_byte pixels_per_unit_x[4];
+   png_byte pixels_per_unit_y[4];
+   png_byte unit_type;
+} png_pHYs_data;
+PNG_CHECK_CHUNK_SIZE(png_pHYs_data, 9);
+
+typedef struct png_tIME_data
+{
+   png_byte year[2];
+   png_byte month;
+   png_byte day;
+   png_byte hour;
+   png_byte minute;
+   png_byte second;
+} png_tIME_data;
+PNG_CHECK_CHUNK_SIZE(png_tIME_data, 7);
+
+typedef struct png_oFFs_data
+{
+   png_byte offset_x[4];
+   png_byte offset_y[4];
+   png_byte unit_type;
+} png_oFFs_data;
+PNG_CHECK_CHUNK_SIZE(png_oFFs_data, 9);
+
 #undef PNG_CHECK_CHUNK_SIZE
 
 /* Added to libpng-1.5.7: sRGB conversion tables */
