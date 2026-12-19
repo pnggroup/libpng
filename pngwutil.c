@@ -90,11 +90,13 @@ static void
 png_write_chunk_header(png_struct *png_ptr, png_uint_32 chunk_name,
     png_uint_32 length)
 {
-   png_byte buf[8];
+   png_chunk_header_data header;
 
 #if defined(PNG_DEBUG) && (PNG_DEBUG > 0)
-   PNG_CSTRING_FROM_CHUNK(buf, chunk_name);
-   png_debug2(0, "Writing %s chunk, length = %lu", buf, (unsigned long)length);
+   png_byte name[5];
+
+   PNG_CSTRING_FROM_CHUNK(name, chunk_name);
+   png_debug2(0, "Writing %s chunk, length = %lu", name, (unsigned long)length);
 #endif
 
    if (png_ptr == NULL)
@@ -108,9 +110,9 @@ png_write_chunk_header(png_struct *png_ptr, png_uint_32 chunk_name,
 #endif
 
    /* Write the length and the chunk name */
-   png_save_uint_32(buf, length);
-   png_save_uint_32(buf + 4, chunk_name);
-   png_write_data(png_ptr, buf, 8);
+   png_save_uint_32(header.length, length);
+   png_save_uint_32(header.name, chunk_name);
+   png_write_data(png_ptr, (const png_byte *)&header, sizeof header);
 
    /* Put the chunk name into png_ptr->chunk_name */
    png_ptr->chunk_name = chunk_name;
@@ -118,7 +120,7 @@ png_write_chunk_header(png_struct *png_ptr, png_uint_32 chunk_name,
    /* Reset the crc and run it over the chunk name */
    png_reset_crc(png_ptr);
 
-   png_calculate_crc(png_ptr, buf + 4, 4);
+   png_calculate_crc(png_ptr, header.name, sizeof header.name);
 
 #ifdef PNG_IO_STATE_SUPPORTED
    /* Inform the I/O callback that chunk data will (possibly) be written.
@@ -162,7 +164,7 @@ png_write_chunk_data(png_struct *png_ptr, const png_byte *data, size_t length)
 void
 png_write_chunk_end(png_struct *png_ptr)
 {
-   png_byte buf[4];
+   png_chunk_crc_data crc_bytes;
 
    if (png_ptr == NULL) return;
 
@@ -174,9 +176,9 @@ png_write_chunk_end(png_struct *png_ptr)
 #endif
 
    /* Write the crc in a single operation */
-   png_save_uint_32(buf, png_ptr->crc);
+   png_save_uint_32(crc_bytes, png_ptr->crc);
 
-   png_write_data(png_ptr, buf, 4);
+   png_write_data(png_ptr, crc_bytes, sizeof crc_bytes);
 }
 
 /* Write a PNG chunk all at once.  The type is an array of ASCII characters
@@ -689,7 +691,7 @@ png_write_IHDR(png_struct *png_ptr, png_uint_32 width, png_uint_32 height,
     int bit_depth, int color_type, int compression_type, int filter_type,
     int interlace_type)
 {
-   png_byte buf[13]; /* Buffer to store the IHDR info */
+   png_IHDR_data chunk;
    int is_invalid_depth;
 
    png_debug(1, "in png_write_IHDR");
@@ -825,17 +827,16 @@ png_write_IHDR(png_struct *png_ptr, png_uint_32 width, png_uint_32 height,
    png_ptr->usr_bit_depth = png_ptr->bit_depth;
    png_ptr->usr_channels = png_ptr->channels;
 
-   /* Pack the header information into the buffer */
-   png_save_uint_32(buf, width);
-   png_save_uint_32(buf + 4, height);
-   buf[8] = (png_byte)bit_depth;
-   buf[9] = (png_byte)color_type;
-   buf[10] = (png_byte)compression_type;
-   buf[11] = (png_byte)filter_type;
-   buf[12] = (png_byte)interlace_type;
+   png_save_uint_32(chunk.width, width);
+   png_save_uint_32(chunk.height, height);
+   chunk.bit_depth = (png_byte)bit_depth;
+   chunk.color_type = (png_byte)color_type;
+   chunk.compression_type = (png_byte)compression_type;
+   chunk.filter_type = (png_byte)filter_type;
+   chunk.interlace_type = (png_byte)interlace_type;
 
-   /* Write the chunk */
-   png_write_complete_chunk(png_ptr, png_IHDR, buf, 13);
+   png_write_complete_chunk(png_ptr, png_IHDR, (const png_byte *)&chunk,
+         sizeof chunk);
 
 #ifdef PNG_WRITE_APNG_SUPPORTED
    png_ptr->first_frame_width = width;
@@ -1108,13 +1109,13 @@ png_write_IEND(png_struct *png_ptr)
 void /* PRIVATE */
 png_write_gAMA_fixed(png_struct *png_ptr, png_fixed_point file_gamma)
 {
-   png_byte buf[4];
+   png_gAMA_data gamma;
 
    png_debug(1, "in png_write_gAMA");
 
    /* file_gamma is saved in 1/100,000ths */
-   png_save_uint_32(buf, (png_uint_32)file_gamma);
-   png_write_complete_chunk(png_ptr, png_gAMA, buf, 4);
+   png_save_uint_32(gamma, (png_uint_32)file_gamma);
+   png_write_complete_chunk(png_ptr, png_gAMA, gamma, sizeof gamma);
 }
 #endif
 
@@ -1123,7 +1124,7 @@ png_write_gAMA_fixed(png_struct *png_ptr, png_fixed_point file_gamma)
 void /* PRIVATE */
 png_write_sRGB(png_struct *png_ptr, int srgb_intent)
 {
-   png_byte buf[1];
+   png_sRGB_data intent;
 
    png_debug(1, "in png_write_sRGB");
 
@@ -1131,8 +1132,8 @@ png_write_sRGB(png_struct *png_ptr, int srgb_intent)
       png_warning(png_ptr,
           "Invalid sRGB rendering intent specified");
 
-   buf[0]=(png_byte)srgb_intent;
-   png_write_complete_chunk(png_ptr, png_sRGB, buf, 1);
+   intent = (png_byte)srgb_intent;
+   png_write_complete_chunk(png_ptr, png_sRGB, &intent, sizeof intent);
 }
 #endif
 
@@ -1317,24 +1318,25 @@ png_write_sBIT(png_struct *png_ptr, const png_color_8 *sbit, int color_type)
 void /* PRIVATE */
 png_write_cHRM_fixed(png_struct *png_ptr, const png_xy *xy)
 {
-   png_byte buf[32];
+   png_cHRM_data chunk;
 
    png_debug(1, "in png_write_cHRM");
 
    /* Each value is saved in 1/100,000ths */
-   png_save_int_32(buf,      xy->whitex);
-   png_save_int_32(buf +  4, xy->whitey);
+   png_save_int_32(chunk.white_x, xy->whitex);
+   png_save_int_32(chunk.white_y, xy->whitey);
 
-   png_save_int_32(buf +  8, xy->redx);
-   png_save_int_32(buf + 12, xy->redy);
+   png_save_int_32(chunk.red_x, xy->redx);
+   png_save_int_32(chunk.red_y, xy->redy);
 
-   png_save_int_32(buf + 16, xy->greenx);
-   png_save_int_32(buf + 20, xy->greeny);
+   png_save_int_32(chunk.green_x, xy->greenx);
+   png_save_int_32(chunk.green_y, xy->greeny);
 
-   png_save_int_32(buf + 24, xy->bluex);
-   png_save_int_32(buf + 28, xy->bluey);
+   png_save_int_32(chunk.blue_x, xy->bluex);
+   png_save_int_32(chunk.blue_y, xy->bluey);
 
-   png_write_complete_chunk(png_ptr, png_cHRM, buf, 32);
+   png_write_complete_chunk(png_ptr, png_cHRM, (const png_byte *)&chunk,
+         sizeof chunk);
 }
 #endif
 
@@ -1474,17 +1476,17 @@ png_write_cICP(png_struct *png_ptr,
                png_byte colour_primaries, png_byte transfer_function,
                png_byte matrix_coefficients, png_byte video_full_range_flag)
 {
-   png_byte buf[4];
+   png_cICP_data chunk;
 
    png_debug(1, "in png_write_cICP");
 
-   png_write_chunk_header(png_ptr, png_cICP, 4);
+   png_write_chunk_header(png_ptr, png_cICP, sizeof chunk);
 
-   buf[0] = colour_primaries;
-   buf[1] = transfer_function;
-   buf[2] = matrix_coefficients;
-   buf[3] = video_full_range_flag;
-   png_write_chunk_data(png_ptr, buf, 4);
+   chunk.colour_primaries = colour_primaries;
+   chunk.transfer_function = transfer_function;
+   chunk.matrix_coefficients = matrix_coefficients;
+   chunk.video_full_range_flag = video_full_range_flag;
+   png_write_chunk_data(png_ptr, (const png_byte *)&chunk, sizeof chunk);
 
    png_write_chunk_end(png_ptr);
 }
@@ -1495,14 +1497,15 @@ void /* PRIVATE */
 png_write_cLLI_fixed(png_struct *png_ptr, png_uint_32 maxCLL,
    png_uint_32 maxFALL)
 {
-   png_byte buf[8];
+   png_cLLI_data chunk;
 
    png_debug(1, "in png_write_cLLI_fixed");
 
-   png_save_uint_32(buf, maxCLL);
-   png_save_uint_32(buf + 4, maxFALL);
+   png_save_uint_32(chunk.max_cll, maxCLL);
+   png_save_uint_32(chunk.max_fall, maxFALL);
 
-   png_write_complete_chunk(png_ptr, png_cLLI, buf, 8);
+   png_write_complete_chunk(png_ptr, png_cLLI, (const png_byte *)&chunk,
+         sizeof chunk);
 }
 #endif
 
@@ -1515,22 +1518,23 @@ png_write_mDCV_fixed(png_struct *png_ptr,
    png_uint_16 white_x, png_uint_16 white_y,
    png_uint_32 maxDL, png_uint_32 minDL)
 {
-   png_byte buf[24];
+   png_mDCV_data chunk;
 
    png_debug(1, "in png_write_mDCV_fixed");
 
-   png_save_uint_16(buf +  0, red_x);
-   png_save_uint_16(buf +  2, red_y);
-   png_save_uint_16(buf +  4, green_x);
-   png_save_uint_16(buf +  6, green_y);
-   png_save_uint_16(buf +  8, blue_x);
-   png_save_uint_16(buf + 10, blue_y);
-   png_save_uint_16(buf + 12, white_x);
-   png_save_uint_16(buf + 14, white_y);
-   png_save_uint_32(buf + 16, maxDL);
-   png_save_uint_32(buf + 20, minDL);
+   png_save_uint_16(chunk.red_x, red_x);
+   png_save_uint_16(chunk.red_y, red_y);
+   png_save_uint_16(chunk.green_x, green_x);
+   png_save_uint_16(chunk.green_y, green_y);
+   png_save_uint_16(chunk.blue_x, blue_x);
+   png_save_uint_16(chunk.blue_y, blue_y);
+   png_save_uint_16(chunk.white_x, white_x);
+   png_save_uint_16(chunk.white_y, white_y);
+   png_save_uint_32(chunk.max_luminance, maxDL);
+   png_save_uint_32(chunk.min_luminance, minDL);
 
-   png_write_complete_chunk(png_ptr, png_mDCV, buf, 24);
+   png_write_complete_chunk(png_ptr, png_mDCV, (const png_byte *)&chunk,
+         sizeof chunk);
 }
 #endif
 
@@ -1787,18 +1791,19 @@ void /* PRIVATE */
 png_write_oFFs(png_struct *png_ptr, png_int_32 x_offset, png_int_32 y_offset,
     int unit_type)
 {
-   png_byte buf[9];
+   png_oFFs_data chunk;
 
    png_debug(1, "in png_write_oFFs");
 
    if (unit_type >= PNG_OFFSET_LAST)
       png_warning(png_ptr, "Unrecognized unit type for oFFs chunk");
 
-   png_save_int_32(buf, x_offset);
-   png_save_int_32(buf + 4, y_offset);
-   buf[8] = (png_byte)unit_type;
+   png_save_int_32(chunk.offset_x, x_offset);
+   png_save_int_32(chunk.offset_y, y_offset);
+   chunk.unit_type = (png_byte)unit_type;
 
-   png_write_complete_chunk(png_ptr, png_oFFs, buf, 9);
+   png_write_complete_chunk(png_ptr, png_oFFs, (const png_byte *)&chunk,
+         sizeof chunk);
 }
 #endif
 #ifdef PNG_WRITE_pCAL_SUPPORTED
@@ -1903,18 +1908,19 @@ png_write_pHYs(png_struct *png_ptr, png_uint_32 x_pixels_per_unit,
     png_uint_32 y_pixels_per_unit,
     int unit_type)
 {
-   png_byte buf[9];
+   png_pHYs_data chunk;
 
    png_debug(1, "in png_write_pHYs");
 
    if (unit_type >= PNG_RESOLUTION_LAST)
       png_warning(png_ptr, "Unrecognized unit type for pHYs chunk");
 
-   png_save_uint_32(buf, x_pixels_per_unit);
-   png_save_uint_32(buf + 4, y_pixels_per_unit);
-   buf[8] = (png_byte)unit_type;
+   png_save_uint_32(chunk.pixels_per_unit_x, x_pixels_per_unit);
+   png_save_uint_32(chunk.pixels_per_unit_y, y_pixels_per_unit);
+   chunk.unit_type = (png_byte)unit_type;
 
-   png_write_complete_chunk(png_ptr, png_pHYs, buf, 9);
+   png_write_complete_chunk(png_ptr, png_pHYs, (const png_byte *)&chunk,
+         sizeof chunk);
 }
 #endif
 
@@ -1925,7 +1931,7 @@ png_write_pHYs(png_struct *png_ptr, png_uint_32 x_pixels_per_unit,
 void /* PRIVATE */
 png_write_tIME(png_struct *png_ptr, const png_time *mod_time)
 {
-   png_byte buf[7];
+   png_tIME_data chunk;
 
    png_debug(1, "in png_write_tIME");
 
@@ -1937,14 +1943,15 @@ png_write_tIME(png_struct *png_ptr, const png_time *mod_time)
       return;
    }
 
-   png_save_uint_16(buf, mod_time->year);
-   buf[2] = mod_time->month;
-   buf[3] = mod_time->day;
-   buf[4] = mod_time->hour;
-   buf[5] = mod_time->minute;
-   buf[6] = mod_time->second;
+   png_save_uint_16(chunk.year, mod_time->year);
+   chunk.month = mod_time->month;
+   chunk.day = mod_time->day;
+   chunk.hour = mod_time->hour;
+   chunk.minute = mod_time->minute;
+   chunk.second = mod_time->second;
 
-   png_write_complete_chunk(png_ptr, png_tIME, buf, 7);
+   png_write_complete_chunk(png_ptr, png_tIME, (const png_byte *)&chunk,
+         sizeof chunk);
 }
 #endif
 
