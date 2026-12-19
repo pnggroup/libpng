@@ -805,6 +805,26 @@
 #include "pngstruct.h"
 #include "pnginfo.h"
 
+/* Fixed-length chunk payloads.  Use byte members so the read and write paths
+ * share the on-wire field order.  Check that the compiler adds no padding.
+ */
+#define PNG_CHECK_CHUNK_SIZE(type, size) \
+   typedef char type ## _size_check[sizeof(type) == (size) ? 1 : -1]
+
+typedef struct png_IHDR_data
+{
+   png_byte width[4];
+   png_byte height[4];
+   png_byte bit_depth;
+   png_byte color_type;
+   png_byte compression_type;
+   png_byte filter_type;
+   png_byte interlace_type;
+} png_IHDR_data;
+PNG_CHECK_CHUNK_SIZE(png_IHDR_data, 13);
+
+#undef PNG_CHECK_CHUNK_SIZE
+
 /* Added to libpng-1.5.7: sRGB conversion tables */
 #if defined(PNG_SIMPLIFIED_READ_SUPPORTED) ||\
    defined(PNG_SIMPLIFIED_WRITE_SUPPORTED)

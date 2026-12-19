@@ -689,7 +689,7 @@ png_write_IHDR(png_struct *png_ptr, png_uint_32 width, png_uint_32 height,
     int bit_depth, int color_type, int compression_type, int filter_type,
     int interlace_type)
 {
-   png_byte buf[13]; /* Buffer to store the IHDR info */
+   png_IHDR_data chunk;
    int is_invalid_depth;
 
    png_debug(1, "in png_write_IHDR");
@@ -825,17 +825,16 @@ png_write_IHDR(png_struct *png_ptr, png_uint_32 width, png_uint_32 height,
    png_ptr->usr_bit_depth = png_ptr->bit_depth;
    png_ptr->usr_channels = png_ptr->channels;
 
-   /* Pack the header information into the buffer */
-   png_save_uint_32(buf, width);
-   png_save_uint_32(buf + 4, height);
-   buf[8] = (png_byte)bit_depth;
-   buf[9] = (png_byte)color_type;
-   buf[10] = (png_byte)compression_type;
-   buf[11] = (png_byte)filter_type;
-   buf[12] = (png_byte)interlace_type;
+   png_save_uint_32(chunk.width, width);
+   png_save_uint_32(chunk.height, height);
+   chunk.bit_depth = (png_byte)bit_depth;
+   chunk.color_type = (png_byte)color_type;
+   chunk.compression_type = (png_byte)compression_type;
+   chunk.filter_type = (png_byte)filter_type;
+   chunk.interlace_type = (png_byte)interlace_type;
 
-   /* Write the chunk */
-   png_write_complete_chunk(png_ptr, png_IHDR, buf, 13);
+   png_write_complete_chunk(png_ptr, png_IHDR, (const png_byte *)&chunk,
+         sizeof chunk);
 
 #ifdef PNG_WRITE_APNG_SUPPORTED
    png_ptr->first_frame_width = width;

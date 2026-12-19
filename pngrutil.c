@@ -885,7 +885,7 @@ png_inflate_read(png_struct *png_ptr, png_byte *read_buffer, uInt read_size,
 static png_handle_result_code
 png_handle_IHDR(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
-   png_byte buf[13];
+   png_IHDR_data chunk;
    png_uint_32 width, height;
    int bit_depth, color_type, compression_type, filter_type;
    int interlace_type;
@@ -896,16 +896,16 @@ png_handle_IHDR(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 
    png_ptr->mode |= PNG_HAVE_IHDR;
 
-   png_crc_read(png_ptr, buf, 13);
+   png_crc_read(png_ptr, (png_byte *)&chunk, sizeof chunk);
    png_crc_finish(png_ptr, 0);
 
-   width = png_get_uint_31(png_ptr, buf);
-   height = png_get_uint_31(png_ptr, buf + 4);
-   bit_depth = buf[8];
-   color_type = buf[9];
-   compression_type = buf[10];
-   filter_type = buf[11];
-   interlace_type = buf[12];
+   width = png_get_uint_31(png_ptr, chunk.width);
+   height = png_get_uint_31(png_ptr, chunk.height);
+   bit_depth = chunk.bit_depth;
+   color_type = chunk.color_type;
+   compression_type = chunk.compression_type;
+   filter_type = chunk.filter_type;
+   interlace_type = chunk.interlace_type;
 
 #ifdef PNG_READ_APNG_SUPPORTED
    png_ptr->first_frame_width = width;
@@ -3196,9 +3196,12 @@ read_chunks[PNG_INDEX_unknown] =
    /* Used for the decoding chunks which must be before PLTE. */
 #define aIDAT PNG_AFTER_IDAT
 
+#  define Fixed(cHNK) sizeof(png_ ## cHNK ## _data), \
+                      sizeof(png_ ## cHNK ## _data)
+
    /* Chunks from W3C PNG v3: */
    /*       cHNK  max_len,   min, before, after, multiple */
-#  define CDIHDR      13U,   13U,  hIHDR,     0,        0
+#  define CDIHDR   Fixed(IHDR),  hIHDR,     0,        0
 #  define CDPLTE  NoCheck,    0U,      0, hIHDR,        1
       /* PLTE errors are only critical for colour-map images, consequently the
        * handler does all the checks.
@@ -3240,6 +3243,7 @@ read_chunks[PNG_INDEX_unknown] =
 #  define PNG_CHUNK(cHNK, index) { png_handle_ ## cHNK, CD ## cHNK },
    PNG_KNOWN_CHUNKS
 #  undef PNG_CHUNK
+#  undef Fixed
 };
 
 
