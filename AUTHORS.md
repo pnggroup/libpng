@@ -8,6 +8,7 @@ Authors, for copyright and licensing purposes.
  * Adam Richter
  * Akash Deshmukh
  * Alexander Smorkalov
+ * Andre Kropp
  * Andreas Dilger
  * Anthony Hurtado
  * Chris Blume
