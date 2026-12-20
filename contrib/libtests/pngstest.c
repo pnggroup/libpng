@@ -14,6 +14,7 @@
 #define MALLOC_CHECK_ 2 /*glibc facility: turn on debugging*/
 
 #include <stddef.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -75,6 +76,17 @@
  * up to 22 characters long.
  */
 static char tmpf[23] = "TMP";
+
+/* Upper bound on decimal digits in an unsigned integer of num_bytes bytes
+ * (302/1000 > log10(2); exact for 16-, 32-, 64-, and 128-bit unsigned ints):
+ */
+#define UINT_BYTES_TO_MAX_DECIMAL_DIGITS(num_bytes) \
+   (((num_bytes) * CHAR_BIT * 302 + 999) / 1000)
+
+#define TMPFILE_SUFFIX ".png"
+#define TMPFILE_NAME_SIZE \
+   ((sizeof tmpf - 1) + UINT_BYTES_TO_MAX_DECIMAL_DIGITS(sizeof(unsigned int)) \
+    + sizeof TMPFILE_SUFFIX)
 
 /* Generate random bytes.  This uses a boring repeatable algorithm and it
  * is implemented here so that it gives the same set of numbers on every
@@ -591,7 +603,7 @@ typedef struct
    ptrdiff_t   stride;
    size_t      bufsize;
    size_t      allocsize;
-   char        tmpfile_name[32];
+   char        tmpfile_name[TMPFILE_NAME_SIZE];
    png_uint_16 colormap[256*4];
 }
 Image;
@@ -3249,9 +3261,9 @@ write_one_file(Image *output, Image *image, int convert_to_8bit)
    {
 #ifdef PNG_SIMPLIFIED_WRITE_STDIO_SUPPORTED
       static unsigned int counter = 0;
-      char name[32];
+      char name[sizeof output->tmpfile_name];
 
-      sprintf(name, "%s%u.png", tmpf, ++counter);
+      sprintf(name, "%s%u" TMPFILE_SUFFIX, tmpf, ++counter);
 
       if (png_image_write_to_file(&image->image, name, convert_to_8bit,
          image->buffer+16, (png_int_32)image->stride, image->colormap))
