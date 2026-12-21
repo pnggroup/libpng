@@ -95,6 +95,16 @@ check_stdout(){
 exec 4>&1 # original stdout - the log file
 {
    exec 3>&1 # stdout is the pipe at this point
+
+   # Only the first iCCP chunk may be decoded, even if it is invalid; the
+   # others must be skipped as duplicates.
+   file="${srcdir}"/contrib/testpngs/crashers/multiple_bad_iCCP.png
+   {
+      TEST "$file"
+      test "$?" -eq 77 && echo "TEST SKIPPED"
+   } |
+      check_stdout "supported" "$file" 'iCCP: duplicate' >&4
+
    fail=" FAIL(EXPECTED)" # runtime scope
    success=" SUCCESS(UNEXPECTED)" # there should be a write error
    for file in "${srcdir}"/contrib/testpngs/badpal/*.png

@@ -1528,6 +1528,15 @@ png_handle_iCCP(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    if (finished == 0)
       png_crc_finish(png_ptr, length);
 
+   /* Record the chunk as seen even though it was not used, so that any later
+    * iCCP chunk is skipped as a duplicate.  Otherwise each further iCCP chunk
+    * that declares a larger profile length makes png_read_buffer allocate and
+    * clear a new buffer of up to png_chunk_max bytes before the missing data
+    * is detected.  Before libpng 1.6.47 the PNG_COLORSPACE_INVALID flag had
+    * the same effect.
+    */
+   png_file_add_chunk(png_ptr, PNG_INDEX_iCCP);
+
    if (errmsg != NULL) /* else already output */
       png_chunk_benign_error(png_ptr, errmsg);
 
