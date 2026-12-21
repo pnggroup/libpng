@@ -1186,6 +1186,13 @@ png_set_tRNS(png_struct *png_ptr, png_info *info_ptr,
 
       return;
 
+   if (num_trans < 0 || num_trans > PNG_MAX_PALETTE_LENGTH)
+   {
+      png_app_error(png_ptr,
+          "png_set_tRNS: invalid number of transparent colors");
+      return;
+   }
+
    if (trans_alpha != NULL)
    {
        /* Snapshot the caller's trans_alpha before freeing, in case it
