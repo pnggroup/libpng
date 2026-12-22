@@ -39,3 +39,10 @@ else()
     target_link_libraries(png2pnm PRIVATE png_static)
     target_link_libraries(pnm2png PRIVATE png_static)
 endif()
+
+if(UNIX)
+    enable_testing()
+    add_test(NAME pnm2png_overflow
+             COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/test_pnm2png_overflow.sh"
+             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+endif()

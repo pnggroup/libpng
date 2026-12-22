@@ -223,6 +223,7 @@ BOOL do_pnm2png (png_struct *png_ptr, png_info *info_ptr,
   BOOL          raw;
   png_uint_32   width, height, maxval;
   png_uint_32   row_bytes;
+  png_alloc_size_t row_pointers_size;
   png_uint_32   row, col;
   png_uint_32   val16, i;
   png_uint_32   alpha_width = 0, alpha_height = 0;
@@ -357,16 +358,45 @@ BOOL do_pnm2png (png_struct *png_ptr, png_info *info_ptr,
   if (packed_bitmap)
   {
     /* row data is as many bytes as can fit width x channels x bit_depth */
-    row_bytes = (width * channels * bit_depth + 7) / 8;
+    if (channels > 1 && width > PNG_UINT_31_MAX / channels)
+    {
+      return FALSE; /* width * channels would wrap */
+    }
+    row_bytes = width * channels;
+    if (row_bytes > (PNG_UINT_31_MAX - 7) / bit_depth)
+    {
+      return FALSE; /* row_bytes * bit_depth would wrap */
+    }
+    row_bytes = (row_bytes * bit_depth + 7) / 8;
   }
   else
   {
     /* row_bytes is the width x number of channels x (bit-depth / 8) */
-    row_bytes = width * channels * ((bit_depth <= 8) ? 1 : 2);
+    png_uint_32 bytes_per_sample = (bit_depth <= 8) ? 1 : 2;
+
+    if (channels > 1 && width > PNG_UINT_31_MAX / channels)
+    {
+      return FALSE; /* width * channels would wrap */
+    }
+    row_bytes = width * channels;
+    if (bytes_per_sample > 1 &&
+        row_bytes > PNG_UINT_31_MAX / bytes_per_sample)
+    {
+      return FALSE; /* row_bytes * bytes_per_sample would wrap */
+    }
+    row_bytes *= bytes_per_sample;
   }
 
-  if ((row_bytes == 0) ||
-      ((size_t) height > (size_t) (-1) / (size_t) row_bytes))
+  /* The row size multiplications above are bounded before they are performed.
+   * The row-pointer count is checked after its multiply, which is enough to
+   * catch a wrap.  A wrapped size would allocate a short buffer that the loop
+   * below overruns. */
+
+  row_pointers_size = (png_alloc_size_t) height * sizeof (png_byte *);
+
+  if (row_bytes == 0 ||
+      row_pointers_size / sizeof (png_byte *) != (png_alloc_size_t) height ||
+      (size_t) height > (size_t) (-1) / (size_t) row_bytes)
   {
     /* too big */
     return FALSE;
@@ -376,7 +406,7 @@ BOOL do_pnm2png (png_struct *png_ptr, png_info *info_ptr,
    * their ownership to libpng, with the responsibility to clean everything up;
    * please note the use of png_calloc instead of png_malloc */
   row_pointers = (png_byte **)
-                 png_calloc (png_ptr, height * sizeof (png_byte *));
+                 png_calloc (png_ptr, row_pointers_size);
   png_set_rows (png_ptr, info_ptr, row_pointers);
   png_data_freer (png_ptr, info_ptr, PNG_DESTROY_WILL_FREE_DATA, PNG_FREE_ALL);
   for (row = 0; row < height; row++)
