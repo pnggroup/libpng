@@ -63,6 +63,9 @@ pngimage_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 pnginterlace_SOURCES = contrib/libtests/pnginterlace.c
 pnginterlace_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 
+pngchunkread_SOURCES = contrib/libtests/pngchunkread.c
+pngchunkread_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
+
 timepng_SOURCES = contrib/libtests/timepng.c
 timepng_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 endif
@@ -110,7 +113,8 @@ TESTS =\
    tests/pngunknown-vpAg\
    tests/pngimage-quick\
    tests/pngimage-full\
-   tests/pnginterlace
+   tests/pnginterlace\
+   tests/pngchunkread
 endif
 
 # man pages
@@ -259,6 +263,7 @@ pngtest.o: pnglibconf.h
 
 contrib/libtests/makepng.o: pnglibconf.h
 contrib/libtests/pngapngseq.o: pnglibconf.h
+contrib/libtests/pngchunkread.o: pnglibconf.h
 contrib/libtests/pngfilter.o: pnglibconf.h
 contrib/libtests/pnggetset.o: pnglibconf.h
 contrib/libtests/pngimage.o: pnglibconf.h

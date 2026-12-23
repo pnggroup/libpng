@@ -160,6 +160,7 @@ pngprefix.h
 /tests/*.log
 /tests/*.trs
 /pngfilter
+/pngchunkread
 /pnggetset
 /pngimage
 /pnginterlace

@@ -405,6 +405,169 @@ png_read_buffer(png_struct *png_ptr, size_t new_size)
 }
 #endif /* READ_iCCP|iTXt|pCAL|sCAL|sPLT|tEXt|zTXt|eXIf|SEQUENTIAL_READ */
 
+#if defined(PNG_READ_iCCP_SUPPORTED) || defined(PNG_READ_sPLT_SUPPORTED) || \
+    defined(PNG_READ_pCAL_SUPPORTED) || defined(PNG_READ_sCAL_SUPPORTED) || \
+    defined(PNG_READ_tEXt_SUPPORTED) || defined(PNG_READ_zTXt_SUPPORTED) || \
+    defined(PNG_READ_iTXt_SUPPORTED)
+/* Bounds-checked cursor over a chunk payload buffer.
+ *
+ * Invariant: pos <= len at all times.  Every read helper validates the
+ * remaining byte count before accessing base[pos..len), preventing
+ * out-of-bounds reads, pointer arithmetic past the buffer end, and offset
+ * underflow across variable-length chunk parsers.  Note that callers that
+ * reallocate png_ptr->read_buffer (e.g. png_decompress_chunk) must not use
+ * the cursor after reallocation; saved offsets remain valid in the new buffer.
+ */
+typedef struct png_chunk_reader
+{
+   png_byte *base;
+   size_t pos;
+   size_t len;
+} png_chunk_reader;
+
+static void
+png_chunk_reader_init(png_chunk_reader *r, png_byte *base, size_t len)
+{
+   r->base = base;
+   r->pos = 0U;
+   r->len = (base != NULL) ? len : 0U;
+}
+
+#if defined(PNG_READ_iCCP_SUPPORTED) || defined(PNG_READ_sPLT_SUPPORTED) || \
+    defined(PNG_READ_pCAL_SUPPORTED) || defined(PNG_READ_sCAL_SUPPORTED) || \
+    defined(PNG_READ_zTXt_SUPPORTED) || defined(PNG_READ_iTXt_SUPPORTED)
+static size_t
+png_chunk_reader_remaining(const png_chunk_reader *r)
+{
+   return r->len - r->pos;
+}
+
+static int
+png_chunk_reader_u8(png_chunk_reader *r, png_byte *out)
+{
+   if (r->len - r->pos < 1U)
+      return 0;
+
+   *out = r->base[r->pos];
+   r->pos += 1U;
+   return 1;
+}
+
+/* Read a NUL-terminated string strictly within [pos, len).  Returns 1 and
+ * advances pos past the terminating NUL on success; returns 0 without
+ * modifying pos if no NUL exists in the remaining bytes.  out and out_len
+ * may be NULL when only validation and cursor advancement are needed.
+ */
+static int
+png_chunk_reader_str(png_chunk_reader *r, char **out, size_t *out_len)
+{
+   size_t rem = r->len - r->pos;
+   png_byte *start;
+   png_byte *nul;
+   size_t str_len;
+
+   if (rem == 0U)
+      return 0;
+
+   start = r->base + r->pos;
+   nul = png_voidcast(png_byte *, memchr(start, 0, rem));
+   if (nul == NULL)
+      return 0;
+
+   str_len = (size_t)(nul - start);
+   if (out != NULL)
+      *out = (char *)start;
+   if (out_len != NULL)
+      *out_len = str_len;
+
+   r->pos += str_len + 1U;
+   return 1;
+}
+#endif
+
+#ifdef PNG_READ_sPLT_SUPPORTED
+static int
+png_chunk_reader_u16(png_chunk_reader *r, png_uint_16 *out)
+{
+   if (r->len - r->pos < 2U)
+      return 0;
+
+   *out = png_get_uint_16(r->base + r->pos);
+   r->pos += 2U;
+   return 1;
+}
+#endif
+
+#ifdef PNG_READ_pCAL_SUPPORTED
+static int
+png_chunk_reader_i32(png_chunk_reader *r, png_int_32 *out)
+{
+   if (r->len - r->pos < 4U)
+      return 0;
+
+   *out = png_get_int_32(r->base + r->pos);
+   r->pos += 4U;
+   return 1;
+}
+#endif
+
+#if defined(PNG_READ_iCCP_SUPPORTED) || defined(PNG_READ_zTXt_SUPPORTED) || \
+    defined(PNG_READ_iTXt_SUPPORTED)
+/* Read a NUL-terminated PNG keyword (1..79 bytes) at the current position.
+ * Returns 1 on success (advancing past the NUL), 0 if truncated (no NUL in
+ * remaining bytes and remaining <= 79), or -1 if keyword length is 0 or > 79.
+ */
+static int
+png_chunk_reader_keyword(png_chunk_reader *r, size_t *out_len)
+{
+   size_t rem = r->len - r->pos;
+   size_t kw_len = 0U;
+
+   if (png_chunk_reader_str(r, NULL, &kw_len) == 0)
+      return (rem == 0U || rem > 79U) ? -1 : 0;
+
+   if (kw_len < 1U || kw_len > 79U)
+      return -1;
+
+   if (out_len != NULL)
+      *out_len = kw_len;
+   return 1;
+}
+#endif
+
+#if defined(PNG_READ_pCAL_SUPPORTED) || defined(PNG_READ_tEXt_SUPPORTED)
+/* Read a string terminated either by a NUL byte within [pos, len) or by the
+ * end of the chunk payload (caller provides a NUL sentinel at base[len] for
+ * C-string consumers).
+ */
+static void
+png_chunk_reader_str_or_eof(png_chunk_reader *r, char **out, size_t *out_len)
+{
+   size_t rem = r->len - r->pos;
+   png_byte *start = r->base + r->pos;
+   png_byte *nul = (rem > 0U) ?
+       png_voidcast(png_byte *, memchr(start, 0, rem)) : NULL;
+   size_t str_len;
+
+   if (out != NULL)
+      *out = (char *)start;
+   if (nul != NULL)
+   {
+      str_len = (size_t)(nul - start);
+      r->pos += str_len + 1U;
+   }
+   else
+   {
+      str_len = rem;
+      r->pos = r->len;
+   }
+
+   if (out_len != NULL)
+      *out_len = str_len;
+}
+#endif
+#endif /* READ_iCCP|sPLT|pCAL|sCAL|tEXt|zTXt|iTXt */
+
 /* Detach the zstream from the input and output buffers left by
  * the current or a previous owner, and possibly deallocated since.
  */
@@ -1326,8 +1489,12 @@ png_handle_iCCP(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
     * colour chunk precedence rules give a handling for this case anyway.
     */
    {
-      uInt read_length, keyword_length;
+      uInt read_length;
+      size_t keyword_length = 0;
       char keyword[81];
+      png_byte compression_method;
+      png_chunk_reader reader;
+      int kw_status;
 
       /* Find the keyword; the keyword plus separator and compression method
        * bytes can be at most 81 characters long.
@@ -1346,30 +1513,27 @@ png_handle_iCCP(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
          return handled_error;
       }
 
-      keyword_length = 0;
-      while (keyword_length < 80 && keyword_length < read_length &&
-         keyword[keyword_length] != 0)
-         ++keyword_length;
+      png_chunk_reader_init(&reader, (png_byte *)keyword, read_length);
+      kw_status = png_chunk_reader_keyword(&reader, &keyword_length);
 
-      /* TODO: make the keyword checking common */
-      if (keyword_length >= 1 && keyword_length <= 79)
+      if (kw_status > 0)
       {
          /* We only understand '0' compression - deflate - so if we get a
           * different value we can't safely decode the chunk.
           */
-         if (keyword_length+1 < read_length &&
-            keyword[keyword_length+1] == PNG_COMPRESSION_TYPE_BASE)
+         if (png_chunk_reader_u8(&reader, &compression_method) != 0 &&
+             compression_method == PNG_COMPRESSION_TYPE_BASE)
          {
-            read_length -= keyword_length+2;
-
             if (png_inflate_claim(png_ptr, png_iCCP) == Z_OK)
             {
                Byte profile_header[132]={0};
                Byte local_buffer[PNG_INFLATE_BUF_SIZE];
                size_t size = (sizeof profile_header);
 
-               png_ptr->zstream.next_in = (Bytef*)keyword + (keyword_length+2);
-               png_ptr->zstream.avail_in = read_length;
+               png_ptr->zstream.next_in =
+                  (Bytef *)(reader.base + reader.pos);
+               png_ptr->zstream.avail_in =
+                  (uInt)png_chunk_reader_remaining(&reader);
                (void)png_inflate_read(png_ptr, local_buffer,
                    (sizeof local_buffer), &length, profile_header, &size,
                    0/*finish: don't, because the output is too small*/);
@@ -1520,6 +1684,9 @@ png_handle_iCCP(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
             errmsg = "bad compression method"; /* or missing */
       }
 
+      else if (kw_status == 0)
+         errmsg = "bad compression method"; /* or missing */
+
       else
          errmsg = "bad keyword";
    }
@@ -1542,7 +1709,8 @@ static png_handle_result_code /* PRIVATE */
 png_handle_sPLT(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
    png_byte *buffer;
-   png_byte *entry_start;
+   png_chunk_reader reader;
+   char *palette_name;
    png_sPLT_t new_palette;
    png_sPLT_entry *pp;
    png_uint_32 data_length;
@@ -1585,25 +1753,24 @@ png_handle_sPLT(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
       return handled_error;
 
    buffer[length] = 0;
+   png_chunk_reader_init(&reader, buffer, length);
 
-   for (entry_start = buffer; *entry_start; entry_start++)
-      /* Empty loop to find end of name */ ;
-
-   ++entry_start;
-
-   /* A sample depth should follow the separator, and we should be on it  */
-   if (length < 2U || entry_start > buffer + (length - 2U))
+   /* A NUL-terminated palette name, a sample depth byte, and at least one
+    * byte of entry data must be present.
+    */
+   if (png_chunk_reader_str(&reader, &palette_name, NULL) == 0 ||
+       png_chunk_reader_u8(&reader, &new_palette.depth) == 0 ||
+       png_chunk_reader_remaining(&reader) == 0U)
    {
       png_warning(png_ptr, "malformed sPLT chunk");
       return handled_error;
    }
 
-   new_palette.depth = *entry_start++;
    entry_size = (new_palette.depth == 8 ? 6 : 10);
    /* This must fit in a png_uint_32 because it is derived from the original
     * chunk data length.
     */
-   data_length = length - (png_uint_32)(entry_start - buffer);
+   data_length = (png_uint_32)png_chunk_reader_remaining(&reader);
 
    /* Integrity-check the data length */
    if ((data_length % (unsigned int)entry_size) != 0)
@@ -1638,25 +1805,31 @@ png_handle_sPLT(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 
       if (new_palette.depth == 8)
       {
-         pp->red = *entry_start++;
-         pp->green = *entry_start++;
-         pp->blue = *entry_start++;
-         pp->alpha = *entry_start++;
+         png_byte r8 = 0, g8 = 0, b8 = 0, a8 = 0;
+
+         (void)png_chunk_reader_u8(&reader, &r8);
+         (void)png_chunk_reader_u8(&reader, &g8);
+         (void)png_chunk_reader_u8(&reader, &b8);
+         (void)png_chunk_reader_u8(&reader, &a8);
+         pp->red = r8;
+         pp->green = g8;
+         pp->blue = b8;
+         pp->alpha = a8;
       }
 
       else
       {
-         pp->red   = png_get_uint_16(entry_start); entry_start += 2;
-         pp->green = png_get_uint_16(entry_start); entry_start += 2;
-         pp->blue  = png_get_uint_16(entry_start); entry_start += 2;
-         pp->alpha = png_get_uint_16(entry_start); entry_start += 2;
+         (void)png_chunk_reader_u16(&reader, &pp->red);
+         (void)png_chunk_reader_u16(&reader, &pp->green);
+         (void)png_chunk_reader_u16(&reader, &pp->blue);
+         (void)png_chunk_reader_u16(&reader, &pp->alpha);
       }
 
-      pp->frequency = png_get_uint_16(entry_start); entry_start += 2;
+      (void)png_chunk_reader_u16(&reader, &pp->frequency);
    }
 
    /* Discard all chunk data except the name and stash that */
-   new_palette.name = (char *)buffer;
+   new_palette.name = palette_name;
 
    png_set_sPLT(png_ptr, info_ptr, &new_palette, 1);
 
@@ -2125,12 +2298,12 @@ static png_handle_result_code /* PRIVATE */
 png_handle_pCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
    png_byte *buffer;
-   png_byte *buf;
-   png_byte *endptr;
+   png_chunk_reader reader;
+   char *purpose;
    png_int_32 X0, X1;
    png_byte type;
    png_byte nparams;
-   png_byte *units;
+   char *units;
    char **params;
    int i;
 
@@ -2153,28 +2326,19 @@ png_handle_pCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
       return handled_error;
 
    buffer[length] = 0; /* Null terminate the last string */
+   png_chunk_reader_init(&reader, buffer, length);
 
    png_debug(3, "Finding end of pCAL purpose string");
-   for (buf = buffer; *buf; buf++)
-      /* Empty loop */ ;
-
-   endptr = buffer + length;
-
-   /* We need to have at least 12 bytes after the purpose string
-    * in order to get the parameter information.
-    */
-   if (endptr - buf <= 12)
+   if (png_chunk_reader_str(&reader, &purpose, NULL) == 0 ||
+       png_chunk_reader_i32(&reader, &X0) == 0 ||
+       png_chunk_reader_i32(&reader, &X1) == 0 ||
+       png_chunk_reader_u8(&reader, &type) == 0 ||
+       png_chunk_reader_u8(&reader, &nparams) == 0 ||
+       png_chunk_reader_remaining(&reader) < 2U)
    {
       png_chunk_benign_error(png_ptr, "invalid");
       return handled_error;
    }
-
-   png_debug(3, "Reading pCAL X0, X1, type, nparams, and units");
-   X0 = png_get_int_32((png_byte *)buf+1);
-   X1 = png_get_int_32((png_byte *)buf+5);
-   type = buf[9];
-   nparams = buf[10];
-   units = buf + 11;
 
    png_debug(3, "Checking pCAL equation type and number of parameters");
    /* Check that we have the right number of parameters for known
@@ -2194,9 +2358,6 @@ png_handle_pCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
       png_chunk_benign_error(png_ptr, "unrecognized equation type");
    }
 
-   for (buf = units; *buf; buf++)
-      /* Empty loop to move past the units string. */ ;
-
    png_debug(3, "Allocating pCAL parameters array");
 
    params = png_voidcast(char **, png_malloc_warn(png_ptr,
@@ -2208,27 +2369,40 @@ png_handle_pCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
       return handled_error;
    }
 
-   /* Get pointers to the start of each parameter string. */
-   for (i = 0; i < nparams; i++)
+   /* png_malloc_base rejects size 0, so nparams > 0 holds here.  The units
+    * string must therefore be NUL-terminated within the chunk, followed by
+    * nparams - 1 NUL-terminated parameters and one final parameter terminated
+    * by either NUL or the end of the chunk.
+    */
+   if (png_chunk_reader_str(&reader, &units, NULL) == 0)
    {
-      buf++; /* Skip the null string terminator from previous parameter. */
+      png_free(png_ptr, params);
+      png_chunk_benign_error(png_ptr, "invalid data");
+      return handled_error;
+   }
 
+   /* Get pointers to the start of each parameter string. */
+   for (i = 0; i < (int)nparams; i++)
+   {
       png_debug1(3, "Reading pCAL parameter %d", i);
 
-      for (params[i] = (char *)buf; buf <= endptr && *buf != 0; buf++)
-         /* Empty loop to move past each parameter string */ ;
-
-      /* Make sure we haven't run out of data yet */
-      if (buf > endptr)
+      if (i + 1 < (int)nparams)
       {
-         png_free(png_ptr, params);
-         png_chunk_benign_error(png_ptr, "invalid data");
-         return handled_error;
+         if (png_chunk_reader_str(&reader, &params[i], NULL) == 0)
+         {
+            png_free(png_ptr, params);
+            png_chunk_benign_error(png_ptr, "invalid data");
+            return handled_error;
+         }
+      }
+      else
+      {
+         png_chunk_reader_str_or_eof(&reader, &params[i], NULL);
       }
    }
 
-   png_set_pCAL(png_ptr, info_ptr, (char *)buffer, X0, X1, type, nparams,
-       (char *)units, params);
+   png_set_pCAL(png_ptr, info_ptr, purpose, X0, X1, type, nparams,
+       units, params);
 
    /* TODO: BUG: png_set_pCAL calls png_chunk_report which, in this case, calls
     * png_benign_error and that can error out.
@@ -2249,6 +2423,10 @@ static png_handle_result_code /* PRIVATE */
 png_handle_sCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
    png_byte *buffer;
+   png_chunk_reader reader;
+   png_byte unit;
+   char *width_str;
+   size_t width_len;
    size_t i;
    int state;
 
@@ -2271,8 +2449,11 @@ png_handle_sCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
 
+   png_chunk_reader_init(&reader, buffer, length);
+
    /* Validate the unit. */
-   if (buffer[0] != 1 && buffer[0] != 2)
+   if (png_chunk_reader_u8(&reader, &unit) == 0 ||
+       (unit != 1 && unit != 2))
    {
       png_chunk_benign_error(png_ptr, "invalid unit");
       return handled_error;
@@ -2281,11 +2462,12 @@ png_handle_sCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    /* Validate the ASCII numbers, need two ASCII numbers separated by
     * a '\0' and they need to fit exactly in the chunk data.
     */
-   i = 1;
+   i = 0;
    state = 0;
 
-   if (png_check_fp_number((const char *)buffer, length, &state, &i) == 0 ||
-       i >= length || buffer[i++] != 0)
+   if (png_chunk_reader_str(&reader, &width_str, &width_len) == 0 ||
+       png_check_fp_number(width_str, width_len, &state, &i) == 0 ||
+       i != width_len)
       png_chunk_benign_error(png_ptr, "bad width format");
 
    else if (PNG_FP_IS_POSITIVE(state) == 0)
@@ -2293,11 +2475,13 @@ png_handle_sCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 
    else
    {
-      size_t heighti = i;
+      char *height_str = (char *)(reader.base + reader.pos);
+      size_t height_len = png_chunk_reader_remaining(&reader);
 
+      i = 0;
       state = 0;
-      if (png_check_fp_number((const char *)buffer, length,
-          &state, &i) == 0 || i != length)
+      if (png_check_fp_number(height_str, height_len,
+          &state, &i) == 0 || i != height_len)
          png_chunk_benign_error(png_ptr, "bad height format");
 
       else if (PNG_FP_IS_POSITIVE(state) == 0)
@@ -2306,8 +2490,7 @@ png_handle_sCAL(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
       else
       {
          /* This is the (only) success case. */
-         png_set_sCAL_s(png_ptr, info_ptr, buffer[0],
-             (char *)buffer+1, (char *)buffer+heighti);
+         png_set_sCAL_s(png_ptr, info_ptr, unit, width_str, height_str);
          return handled_ok;
       }
    }
@@ -2360,6 +2543,7 @@ png_handle_tEXt(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
    png_text text_info;
    png_byte *buffer;
+   png_chunk_reader reader;
    char *key;
    char *text;
    png_uint_32 skip = 0;
@@ -2398,14 +2582,10 @@ png_handle_tEXt(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    if (png_crc_finish(png_ptr, skip) != 0)
       return handled_error;
 
-   key = (char *)buffer;
-   key[length] = 0;
-
-   for (text = key; *text; text++)
-      /* Empty loop to find end of key */ ;
-
-   if (text != key + length)
-      text++;
+   buffer[length] = 0;
+   png_chunk_reader_init(&reader, buffer, length);
+   png_chunk_reader_str_or_eof(&reader, &key, NULL);
+   text = (char *)(reader.base + reader.pos);
 
    text_info.compression = PNG_TEXT_COMPRESSION_NONE;
    text_info.key = key;
@@ -2431,7 +2611,9 @@ png_handle_zTXt(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
    const char *errmsg = NULL;
    png_byte *buffer;
-   png_uint_32 keyword_length;
+   png_chunk_reader reader;
+   png_byte compression_type = 0;
+   int kw_status;
 
    png_debug(1, "in png_handle_zTXt");
 
@@ -2471,34 +2653,35 @@ png_handle_zTXt(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
 
-   /* TODO: also check that the keyword contents match the spec! */
-   for (keyword_length = 0;
-      keyword_length < length && buffer[keyword_length] != 0;
-      ++keyword_length)
-      /* Empty loop to find end of name */ ;
+   png_chunk_reader_init(&reader, buffer, length);
 
-   if (keyword_length > 79 || keyword_length < 1)
+   /* TODO: also check that the keyword contents match the spec! */
+   kw_status = png_chunk_reader_keyword(&reader, NULL);
+   if (kw_status < 0)
       errmsg = "bad keyword";
 
    /* zTXt must have some LZ data after the keyword, although it may expand to
     * zero bytes; we need a '\0' at the end of the keyword, the compression type
     * then the LZ data:
     */
-   else if (keyword_length + 3 > length)
+   else if (kw_status == 0 ||
+            png_chunk_reader_u8(&reader, &compression_type) == 0 ||
+            png_chunk_reader_remaining(&reader) == 0U)
       errmsg = "truncated";
 
-   else if (buffer[keyword_length+1] != PNG_COMPRESSION_TYPE_BASE)
+   else if (compression_type != PNG_COMPRESSION_TYPE_BASE)
       errmsg = "unknown compression type";
 
    else
    {
+      png_uint_32 prefix_length = (png_uint_32)reader.pos;
       size_t uncompressed_length = PNG_SIZE_MAX;
 
       /* TODO: at present png_decompress_chunk imposes a single application
        * level memory limit, this should be split to different values for iCCP
        * and text chunks.
        */
-      if (png_decompress_chunk(png_ptr, length, keyword_length+2,
+      if (png_decompress_chunk(png_ptr, length, prefix_length,
           &uncompressed_length, 1/*terminate*/) == Z_STREAM_END)
       {
          png_text text;
@@ -2512,11 +2695,11 @@ png_handle_zTXt(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
              * it isn't necessarily '\0' terminated.
              */
             buffer = png_ptr->read_buffer;
-            buffer[uncompressed_length+(keyword_length+2)] = 0;
+            buffer[uncompressed_length + prefix_length] = 0;
 
             text.compression = PNG_TEXT_COMPRESSION_zTXt;
             text.key = (char *)buffer;
-            text.text = (char *)(buffer + keyword_length+2);
+            text.text = (char *)(buffer + prefix_length);
             text.text_length = uncompressed_length;
             text.itxt_length = 0;
             text.lang = NULL;
@@ -2546,7 +2729,11 @@ png_handle_iTXt(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 {
    const char *errmsg = NULL;
    png_byte *buffer;
+   png_chunk_reader reader;
+   png_byte compression_flag = 0;
+   png_byte compression_method = 0;
    png_uint_32 prefix_length;
+   int kw_status;
 
    png_debug(1, "in png_handle_iTXt");
 
@@ -2582,74 +2769,69 @@ png_handle_iTXt(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    if (png_crc_finish(png_ptr, 0) != 0)
       return handled_error;
 
-   /* First the keyword. */
-   for (prefix_length=0;
-      prefix_length < length && buffer[prefix_length] != 0;
-      ++prefix_length)
-      /* Empty loop */ ;
+   png_chunk_reader_init(&reader, buffer, length);
 
-   /* Perform a basic check on the keyword length here. */
-   if (prefix_length > 79 || prefix_length < 1)
+   /* First the keyword. */
+   kw_status = png_chunk_reader_keyword(&reader, NULL);
+   if (kw_status < 0)
       errmsg = "bad keyword";
 
    /* Expect keyword, compression flag, compression type, language, translated
     * keyword (both may be empty but are 0 terminated) then the text, which may
     * be empty.
     */
-   else if (prefix_length + 5 > length)
+   else if (kw_status == 0 ||
+            png_chunk_reader_u8(&reader, &compression_flag) == 0 ||
+            png_chunk_reader_u8(&reader, &compression_method) == 0 ||
+            png_chunk_reader_remaining(&reader) < 2U)
       errmsg = "truncated";
 
-   else if (buffer[prefix_length+1] == 0 ||
-      (buffer[prefix_length+1] == 1 &&
-      buffer[prefix_length+2] == PNG_COMPRESSION_TYPE_BASE))
+   else if (compression_flag == 0 ||
+      (compression_flag == 1 &&
+       compression_method == PNG_COMPRESSION_TYPE_BASE))
    {
-      int compressed = buffer[prefix_length+1] != 0;
-      png_uint_32 language_offset, translated_keyword_offset;
+      int compressed = compression_flag != 0;
+      png_uint_32 language_offset = (png_uint_32)reader.pos;
+      png_uint_32 translated_keyword_offset = 0;
       size_t uncompressed_length = 0;
 
-      /* Now the language tag */
-      prefix_length += 3;
-      language_offset = prefix_length;
-
-      for (; prefix_length < length && buffer[prefix_length] != 0;
-         ++prefix_length)
-         /* Empty loop */ ;
-
-      /* WARNING: the length may be invalid here, this is checked below. */
-      translated_keyword_offset = ++prefix_length;
-
-      for (; prefix_length < length && buffer[prefix_length] != 0;
-         ++prefix_length)
-         /* Empty loop */ ;
-
-      /* prefix_length should now be at the trailing '\0' of the translated
-       * keyword, but it may already be over the end.  None of this arithmetic
-       * can overflow because chunks are at most 2^31 bytes long, but on 16-bit
-       * systems the available allocation may overflow.
-       */
-      ++prefix_length;
-
-      if (compressed == 0 && prefix_length <= length)
-         uncompressed_length = length - prefix_length;
-
-      else if (compressed != 0 && prefix_length < length)
-      {
-         uncompressed_length = PNG_SIZE_MAX;
-
-         /* TODO: at present png_decompress_chunk imposes a single application
-          * level memory limit, this should be split to different values for
-          * iCCP and text chunks.
-          */
-         if (png_decompress_chunk(png_ptr, length, prefix_length,
-             &uncompressed_length, 1/*terminate*/) == Z_STREAM_END)
-            buffer = png_ptr->read_buffer;
-
-         else
-            errmsg = png_ptr->zstream.msg;
-      }
+      /* Now the NUL-terminated language tag and translated keyword. */
+      if (png_chunk_reader_str(&reader, NULL, NULL) == 0)
+         errmsg = "truncated";
 
       else
-         errmsg = "truncated";
+      {
+         translated_keyword_offset = (png_uint_32)reader.pos;
+         if (png_chunk_reader_str(&reader, NULL, NULL) == 0)
+            errmsg = "truncated";
+      }
+
+      if (errmsg == NULL)
+      {
+         prefix_length = (png_uint_32)reader.pos;
+
+         if (compressed == 0)
+            uncompressed_length = png_chunk_reader_remaining(&reader);
+
+         else if (png_chunk_reader_remaining(&reader) > 0U)
+         {
+            uncompressed_length = PNG_SIZE_MAX;
+
+            /* TODO: at present png_decompress_chunk imposes a single
+             * application level memory limit, this should be split to
+             * different values for iCCP and text chunks.
+             */
+            if (png_decompress_chunk(png_ptr, length, prefix_length,
+                &uncompressed_length, 1/*terminate*/) == Z_STREAM_END)
+               buffer = png_ptr->read_buffer;
+
+            else
+               errmsg = png_ptr->zstream.msg;
+         }
+
+         else
+            errmsg = "truncated";
+      }
 
       if (errmsg == NULL)
       {

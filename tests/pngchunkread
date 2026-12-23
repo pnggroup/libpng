@@ -1,0 +1,5 @@
+#!/bin/sh
+
+# pngchunkread test:
+# Round-trip and malformed-input tests for bounded variable-length chunk reads.
+exec ./pngchunkread

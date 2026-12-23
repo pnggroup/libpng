@@ -391,6 +391,9 @@ set(pngimage_sources
 set(pnginterlace_sources
     contrib/libtests/pnginterlace.c
 )
+set(pngchunkread_sources
+    contrib/libtests/pngchunkread.c
+)
 
 # Now build our targets.
 
@@ -787,6 +790,15 @@ if(PNG_TESTS AND PNG_SHARED)
 
   png_add_test(NAME pnginterlace
                COMMAND pnginterlace)
+
+  # pngchunkread test:
+  # Bounded variable-length ancillary chunk parsing tests.
+  add_executable(pngchunkread ${pngchunkread_sources})
+  target_link_libraries(pngchunkread
+                        PRIVATE png_shared ${ZLIB_LIBRARIES})
+
+  png_add_test(NAME pngchunkread
+               COMMAND pngchunkread)
 endif()
 
 # Create a symlink that points to a target file (if symlinking is possible),
