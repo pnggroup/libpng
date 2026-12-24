@@ -373,6 +373,10 @@ set(pngstest_sources
 set(pnggetset_sources
     contrib/libtests/pnggetset.c
 )
+
+set(pngchunkwrite_sources
+    contrib/libtests/pngchunkwrite.c
+)
 set(pngreadend_sources
     contrib/libtests/pngreadend.c
 )
@@ -549,6 +553,13 @@ if(PNG_TESTS AND PNG_SHARED)
 
   png_add_test(NAME pnggetset
                COMMAND pnggetset)
+
+  # pngchunkwrite test:
+  add_executable(pngchunkwrite ${pngchunkwrite_sources})
+  target_link_libraries(pngchunkwrite
+                        PRIVATE png_shared)
+  png_add_test(NAME pngchunkwrite
+               COMMAND pngchunkwrite)
 
   # pngreadend test:
   # Reading the end of a PNG without reading the image.
