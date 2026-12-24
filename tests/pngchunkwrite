@@ -1,0 +1,5 @@
+#!/bin/sh
+
+# pngchunkwrite test:
+# Bounded variable-length chunk writer framing, roundtrip, and leak tests.
+exec ./pngchunkwrite

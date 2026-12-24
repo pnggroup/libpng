@@ -328,6 +328,13 @@ png_set_eXIf_1(const png_struct *png_ptr, png_info *info_ptr,
        exif == NULL)
       return;
 
+   /* A chunk length must not exceed PNG_UINT_31_MAX. */
+   if (num_exif > PNG_UINT_31_MAX)
+   {
+      png_warning(png_ptr, "eXIf chunk data is too large");
+      return;
+   }
+
    new_exif = png_voidcast(png_byte *, png_malloc_warn(png_ptr, num_exif));
 
    if (new_exif == NULL)

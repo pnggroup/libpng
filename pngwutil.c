@@ -213,6 +213,146 @@ png_write_chunk(png_struct *png_ptr, const png_byte *chunk_string,
        length);
 }
 
+/* Checked PNG chunk payload length accumulator.
+ * Enforces that the sum of all fields never overflows size_t and never
+ * exceeds the PNG specification maximum of PNG_UINT_31_MAX (2^31 - 1).
+ */
+typedef struct
+{
+   png_uint_32 total;
+   int overflow;
+} png_chunk_len;
+
+static void
+png_cl_init(png_chunk_len *cl)
+{
+   cl->total = 0;
+   cl->overflow = 0;
+}
+
+static int
+png_cl_add(png_chunk_len *cl, size_t n)
+{
+   if (cl->overflow != 0 || n > (size_t)(PNG_UINT_31_MAX - cl->total))
+   {
+      cl->overflow = 1;
+      return 0;
+   }
+
+   cl->total += (png_uint_32)n;
+   return 1;
+}
+
+static int
+png_cl_add_mul(png_chunk_len *cl, size_t count, size_t elem_size)
+{
+   if (cl->overflow != 0)
+      return 0;
+
+   /* Reject products that would wrap size_t before delegating to the
+    * checked single-value accumulator.
+    */
+   if (elem_size != 0 && count > (size_t)-1 / elem_size)
+   {
+      cl->overflow = 1;
+      return 0;
+   }
+
+   return png_cl_add(cl, count * elem_size);
+}
+
+/* Bounded streaming PNG chunk writer.
+ * Tracks declared vs. written byte counts and fails closed via png_error()
+ * on any length overflow, NULL non-empty write, over-write, or under-write.
+ */
+typedef struct
+{
+   png_struct *png_ptr;
+   png_uint_32 declared;
+   png_uint_32 written;
+} png_chunk_writer;
+
+static void
+png_cw_start(png_chunk_writer *cw, png_struct *png_ptr,
+    png_uint_32 chunk_name, png_uint_32 length)
+{
+   if (length > PNG_UINT_31_MAX)
+      png_error(png_ptr, "chunk length exceeds PNG maximum");
+
+   png_write_chunk_header(png_ptr, chunk_name, length);
+   cw->png_ptr = png_ptr;
+   cw->declared = length;
+   cw->written = 0;
+}
+
+static void
+png_cw_write_bytes(png_chunk_writer *cw, const png_byte *data, size_t length)
+{
+   if (length == 0)
+      return;
+
+   if (data == NULL)
+      png_error(cw->png_ptr, "internal error: NULL chunk data");
+
+   if (length > (size_t)(cw->declared - cw->written))
+      png_error(cw->png_ptr, "chunk write exceeds declared length");
+
+   png_write_chunk_data(cw->png_ptr, data, length);
+   cw->written += (png_uint_32)length;
+}
+
+#if defined(PNG_WRITE_iCCP_SUPPORTED) || defined(PNG_WRITE_sPLT_SUPPORTED) || \
+    defined(PNG_WRITE_zTXt_SUPPORTED) || defined(PNG_WRITE_iTXt_SUPPORTED) || \
+    defined(PNG_WRITE_pCAL_SUPPORTED) || defined(PNG_WRITE_sCAL_SUPPORTED)
+static void
+png_cw_write_byte(png_chunk_writer *cw, png_byte b)
+{
+   png_cw_write_bytes(cw, &b, 1);
+}
+#endif
+
+#if defined(PNG_WRITE_hIST_SUPPORTED)
+static void
+png_cw_write_u16(png_chunk_writer *cw, png_uint_16 val)
+{
+   png_byte buf[2];
+
+   png_save_uint_16(buf, val);
+   png_cw_write_bytes(cw, buf, 2);
+}
+#endif
+
+#ifdef PNG_WRITE_APNG_SUPPORTED
+static void
+png_cw_write_u32(png_chunk_writer *cw, png_uint_32 val)
+{
+   png_byte buf[4];
+
+   png_save_uint_32(buf, val);
+   png_cw_write_bytes(cw, buf, 4);
+}
+#endif
+
+#ifdef PNG_WRITE_pCAL_SUPPORTED
+static void
+png_cw_write_i32(png_chunk_writer *cw, png_int_32 val)
+{
+   png_byte buf[4];
+
+   png_save_int_32(buf, val);
+   png_cw_write_bytes(cw, buf, 4);
+}
+#endif
+
+static void
+png_cw_finish(png_chunk_writer *cw)
+{
+   if (cw->written != cw->declared)
+      png_error(cw->png_ptr, "chunk write length mismatch");
+
+   png_write_chunk_end(cw->png_ptr);
+}
+
 /* This is used below to find the size of an image to pass to png_deflate_claim,
  * so it only needs to be accurate if the size is less than 16384 bytes (the
  * point at which a lower LZ window size can be used.)
@@ -648,10 +788,11 @@ png_text_compress(png_struct *png_ptr, png_uint_32 chunk_name,
    }
 }
 
-/* Ship the compressed text out via chunk writes */
+/* Ship the compressed text out via bounded chunk writes */
 static void
-png_write_compressed_data_out(png_struct *png_ptr, compression_state *comp)
+png_cw_write_compressed(png_chunk_writer *cw, compression_state *comp)
 {
+   png_struct *png_ptr = cw->png_ptr;
    png_uint_32 output_len = comp->output_len;
    const png_byte *output = comp->output;
    png_uint_32 avail = (sizeof comp->output);
@@ -662,7 +803,7 @@ png_write_compressed_data_out(png_struct *png_ptr, compression_state *comp)
       if (avail > output_len)
          avail = output_len;
 
-      png_write_chunk_data(png_ptr, output, avail);
+      png_cw_write_bytes(cw, output, avail);
 
       output_len -= avail;
 
@@ -898,20 +1039,32 @@ png_write_PLTE(png_struct *png_ptr, const png_color *palette,
       return;
    }
 
+   if (num_pal > 0 && palette == NULL)
+      png_error(png_ptr, "PLTE: NULL palette");
+
    png_ptr->num_palette = (png_uint_16)num_pal;
    png_debug1(3, "num_palette = %d", png_ptr->num_palette);
 
-   png_write_chunk_header(png_ptr, png_PLTE, (png_uint_32)(num_pal * 3));
-
-   for (i = 0, pal_ptr = palette; i < num_pal; i++, pal_ptr++)
    {
-      buf[0] = pal_ptr->red;
-      buf[1] = pal_ptr->green;
-      buf[2] = pal_ptr->blue;
-      png_write_chunk_data(png_ptr, buf, 3);
-   }
+      png_chunk_len cl;
+      png_chunk_writer cw;
 
-   png_write_chunk_end(png_ptr);
+      png_cl_init(&cl);
+      if (!png_cl_add_mul(&cl, (size_t)num_pal, 3))
+         png_error(png_ptr, "PLTE: chunk length exceeds PNG maximum");
+
+      png_cw_start(&cw, png_ptr, png_PLTE, cl.total);
+
+      for (i = 0, pal_ptr = palette; i < num_pal; i++, pal_ptr++)
+      {
+         buf[0] = pal_ptr->red;
+         buf[1] = pal_ptr->green;
+         buf[2] = pal_ptr->blue;
+         png_cw_write_bytes(&cw, buf, 3);
+      }
+
+      png_cw_finish(&cw);
+   }
    png_ptr->mode |= PNG_HAVE_PLTE;
 }
 
@@ -1145,6 +1298,8 @@ png_write_iCCP(png_struct *png_ptr, const char *name,
    png_uint_32 name_len;
    png_byte new_name[81]; /* 1 byte for the compression byte */
    compression_state comp;
+   png_chunk_len cl;
+   png_chunk_writer cw;
    png_uint_32 temp;
 
    png_debug(1, "in png_write_iCCP");
@@ -1177,24 +1332,24 @@ png_write_iCCP(png_struct *png_ptr, const char *name,
    if (name_len == 0)
       png_error(png_ptr, "iCCP: invalid keyword");
 
-   new_name[++name_len] = PNG_COMPRESSION_TYPE_BASE;
-
-   /* Make sure we include the NULL after the name and the compression type */
-   ++name_len;
+   /* Account for keyword, NUL separator, and compression method byte */
+   png_cl_init(&cl);
+   (void)png_cl_add(&cl, (size_t)name_len + 1);
+   (void)png_cl_add(&cl, 1);
 
    png_text_compress_init(&comp, profile, profile_len);
 
-   /* Allow for keyword terminator and compression byte */
-   if (png_text_compress(png_ptr, png_iCCP, &comp, name_len) != Z_OK)
+   if (png_text_compress(png_ptr, png_iCCP, &comp, cl.total) != Z_OK)
       png_error(png_ptr, png_ptr->zstream.msg);
 
-   png_write_chunk_header(png_ptr, png_iCCP, name_len + comp.output_len);
+   if (!png_cl_add(&cl, comp.output_len))
+      png_error(png_ptr, "iCCP: chunk length exceeds PNG maximum");
 
-   png_write_chunk_data(png_ptr, new_name, name_len);
-
-   png_write_compressed_data_out(png_ptr, &comp);
-
-   png_write_chunk_end(png_ptr);
+   png_cw_start(&cw, png_ptr, png_iCCP, cl.total);
+   png_cw_write_bytes(&cw, new_name, (size_t)name_len + 1);
+   png_cw_write_byte(&cw, PNG_COMPRESSION_TYPE_BASE);
+   png_cw_write_compressed(&cw, &comp);
+   png_cw_finish(&cw);
 }
 #endif
 
@@ -1206,28 +1361,52 @@ png_write_sPLT(png_struct *png_ptr, const png_sPLT_t *spalette)
    png_uint_32 name_len;
    png_byte new_name[80];
    png_byte entrybuf[10];
-   size_t entry_size = (spalette->depth == 8 ? 6 : 10);
-   size_t palette_size = entry_size * (size_t)spalette->nentries;
-   png_sPLT_entry *ep;
+   size_t entry_size;
+   png_chunk_len cl;
+   png_chunk_writer cw;
+   int i;
 
    png_debug(1, "in png_write_sPLT");
+
+   if (spalette == NULL)
+      png_error(png_ptr, "sPLT: NULL palette");
+
+   /* png_handle_sPLT accepts any depth other than 8 as 16-bit entries, so a
+    * transcoder can legitimately hold such a palette; skip it with a warning
+    * instead of aborting the write.
+    */
+   if (spalette->depth != 8 && spalette->depth != 16)
+   {
+      png_warning(png_ptr, "sPLT: invalid depth");
+      return;
+   }
+
+   if (spalette->nentries < 0 ||
+       (spalette->nentries > 0 && spalette->entries == NULL))
+      png_error(png_ptr, "sPLT: invalid entry count");
 
    name_len = png_check_keyword(png_ptr, spalette->name, new_name);
 
    if (name_len == 0)
       png_error(png_ptr, "sPLT: invalid keyword");
 
-   /* Make sure we include the NULL after the name */
-   png_write_chunk_header(png_ptr, png_sPLT,
-       (png_uint_32)(name_len + 2 + palette_size));
+   entry_size = (spalette->depth == 8 ? 6U : 10U);
 
-   png_write_chunk_data(png_ptr, (png_byte *)new_name, (size_t)(name_len + 1));
+   png_cl_init(&cl);
+   (void)png_cl_add(&cl, (size_t)name_len + 1);
+   (void)png_cl_add(&cl, 1);
+   if (!png_cl_add_mul(&cl, (size_t)spalette->nentries, entry_size))
+      png_error(png_ptr, "sPLT: chunk length exceeds PNG maximum");
 
-   png_write_chunk_data(png_ptr, &spalette->depth, 1);
+   png_cw_start(&cw, png_ptr, png_sPLT, cl.total);
+   png_cw_write_bytes(&cw, new_name, (size_t)name_len + 1);
+   png_cw_write_byte(&cw, spalette->depth);
 
    /* Loop through each palette entry, writing appropriately */
-   for (ep = spalette->entries; ep<spalette->entries + spalette->nentries; ep++)
+   for (i = 0; i < spalette->nentries; i++)
    {
+      const png_sPLT_entry *ep = &spalette->entries[i];
+
       if (spalette->depth == 8)
       {
          entrybuf[0] = (png_byte)ep->red;
@@ -1246,10 +1425,10 @@ png_write_sPLT(png_struct *png_ptr, const png_sPLT_t *spalette)
          png_save_uint_16(entrybuf + 8, ep->frequency);
       }
 
-      png_write_chunk_data(png_ptr, entrybuf, entry_size);
+      png_cw_write_bytes(&cw, entrybuf, entry_size);
    }
 
-   png_write_chunk_end(png_ptr);
+   png_cw_finish(&cw);
 }
 #endif
 
@@ -1537,22 +1716,23 @@ png_write_mDCV_fixed(png_struct *png_ptr,
 #ifdef PNG_WRITE_eXIf_SUPPORTED
 /* Write the Exif data */
 void /* PRIVATE */
-png_write_eXIf(png_struct *png_ptr, png_byte *exif, int num_exif)
+png_write_eXIf(png_struct *png_ptr, png_byte *exif, png_uint_32 num_exif)
 {
-   int i;
-   png_byte buf[1];
+   png_chunk_len cl;
+   png_chunk_writer cw;
 
    png_debug(1, "in png_write_eXIf");
 
-   png_write_chunk_header(png_ptr, png_eXIf, (png_uint_32)(num_exif));
+   if (num_exif > PNG_UINT_31_MAX || (num_exif > 0 && exif == NULL))
+      png_error(png_ptr, "eXIf: invalid length");
 
-   for (i = 0; i < num_exif; i++)
-   {
-      buf[0] = exif[i];
-      png_write_chunk_data(png_ptr, buf, 1);
-   }
+   png_cl_init(&cl);
+   if (!png_cl_add(&cl, (size_t)num_exif))
+      png_error(png_ptr, "eXIf: chunk length exceeds PNG maximum");
 
-   png_write_chunk_end(png_ptr);
+   png_cw_start(&cw, png_ptr, png_eXIf, cl.total);
+   png_cw_write_bytes(&cw, exif, (size_t)num_exif);
+   png_cw_finish(&cw);
 }
 #endif
 
@@ -1561,12 +1741,13 @@ png_write_eXIf(png_struct *png_ptr, png_byte *exif, int num_exif)
 void /* PRIVATE */
 png_write_hIST(png_struct *png_ptr, const png_uint_16 *hist, int num_hist)
 {
+   png_chunk_len cl;
+   png_chunk_writer cw;
    int i;
-   png_byte buf[3];
 
    png_debug(1, "in png_write_hIST");
 
-   if (num_hist > (int)png_ptr->num_palette)
+   if (num_hist <= 0 || num_hist > (int)png_ptr->num_palette || hist == NULL)
    {
       png_debug2(3, "num_hist = %d, num_palette = %d", num_hist,
           png_ptr->num_palette);
@@ -1575,15 +1756,16 @@ png_write_hIST(png_struct *png_ptr, const png_uint_16 *hist, int num_hist)
       return;
    }
 
-   png_write_chunk_header(png_ptr, png_hIST, (png_uint_32)(num_hist * 2));
+   png_cl_init(&cl);
+   if (!png_cl_add_mul(&cl, (size_t)num_hist, 2))
+      png_error(png_ptr, "hIST: chunk length exceeds PNG maximum");
+
+   png_cw_start(&cw, png_ptr, png_hIST, cl.total);
 
    for (i = 0; i < num_hist; i++)
-   {
-      png_save_uint_16(buf, hist[i]);
-      png_write_chunk_data(png_ptr, buf, 2);
-   }
+      png_cw_write_u16(&cw, hist[i]);
 
-   png_write_chunk_end(png_ptr);
+   png_cw_finish(&cw);
 }
 #endif
 
@@ -1595,6 +1777,8 @@ png_write_tEXt(png_struct *png_ptr, const char *key, const char *text,
 {
    png_uint_32 key_len;
    png_byte new_key[80];
+   png_chunk_len cl;
+   png_chunk_writer cw;
 
    png_debug(1, "in png_write_tEXt");
 
@@ -1609,24 +1793,22 @@ png_write_tEXt(png_struct *png_ptr, const char *key, const char *text,
    else
       text_len = strlen(text);
 
-   if (text_len > PNG_UINT_31_MAX - (key_len+1))
+   png_cl_init(&cl);
+   (void)png_cl_add(&cl, (size_t)key_len + 1);
+   if (!png_cl_add(&cl, text_len))
       png_error(png_ptr, "tEXt: text too long");
 
    /* Make sure we include the 0 after the key */
-   png_write_chunk_header(png_ptr, png_tEXt,
-       (png_uint_32)/*checked above*/(key_len + text_len + 1));
+   png_cw_start(&cw, png_ptr, png_tEXt, cl.total);
    /*
     * We leave it to the application to meet PNG-1.0 requirements on the
     * contents of the text.  PNG-1.0 through PNG-1.2 discourage the use of
     * any non-Latin-1 characters except for NEWLINE.  ISO PNG will forbid them.
     * The NUL character is forbidden by PNG-1.0 through PNG-1.2 and ISO PNG.
     */
-   png_write_chunk_data(png_ptr, new_key, key_len + 1);
-
-   if (text_len != 0)
-      png_write_chunk_data(png_ptr, (const png_byte *)text, text_len);
-
-   png_write_chunk_end(png_ptr);
+   png_cw_write_bytes(&cw, new_key, (size_t)key_len + 1);
+   png_cw_write_bytes(&cw, (const png_byte *)text, text_len);
+   png_cw_finish(&cw);
 }
 #endif
 
@@ -1637,8 +1819,10 @@ png_write_zTXt(png_struct *png_ptr, const char *key, const char *text,
     int compression)
 {
    png_uint_32 key_len;
-   png_byte new_key[81];
+   png_byte new_key[80];
    compression_state comp;
+   png_chunk_len cl;
+   png_chunk_writer cw;
 
    png_debug(1, "in png_write_zTXt");
 
@@ -1656,28 +1840,26 @@ png_write_zTXt(png_struct *png_ptr, const char *key, const char *text,
    if (key_len == 0)
       png_error(png_ptr, "zTXt: invalid keyword");
 
-   /* Add the compression method and 1 for the keyword separator. */
-   new_key[++key_len] = PNG_COMPRESSION_TYPE_BASE;
-   ++key_len;
+   /* Account for keyword, NUL separator, and compression method byte. */
+   png_cl_init(&cl);
+   (void)png_cl_add(&cl, (size_t)key_len + 1);
+   (void)png_cl_add(&cl, 1);
 
    /* Compute the compressed data; do it now for the length */
    png_text_compress_init(&comp, (const png_byte *)text,
        text == NULL ? 0 : strlen(text));
 
-   if (png_text_compress(png_ptr, png_zTXt, &comp, key_len) != Z_OK)
+   if (png_text_compress(png_ptr, png_zTXt, &comp, cl.total) != Z_OK)
       png_error(png_ptr, png_ptr->zstream.msg);
 
-   /* Write start of chunk */
-   png_write_chunk_header(png_ptr, png_zTXt, key_len + comp.output_len);
+   if (!png_cl_add(&cl, comp.output_len))
+      png_error(png_ptr, "zTXt: chunk length exceeds PNG maximum");
 
-   /* Write key */
-   png_write_chunk_data(png_ptr, new_key, key_len);
-
-   /* Write the compressed data */
-   png_write_compressed_data_out(png_ptr, &comp);
-
-   /* Close the chunk */
-   png_write_chunk_end(png_ptr);
+   png_cw_start(&cw, png_ptr, png_zTXt, cl.total);
+   png_cw_write_bytes(&cw, new_key, (size_t)key_len + 1);
+   png_cw_write_byte(&cw, PNG_COMPRESSION_TYPE_BASE);
+   png_cw_write_compressed(&cw, &comp);
+   png_cw_finish(&cw);
 }
 #endif
 
@@ -1687,10 +1869,13 @@ void /* PRIVATE */
 png_write_iTXt(png_struct *png_ptr, int compression, const char *key,
     const char *lang, const char *lang_key, const char *text)
 {
-   png_uint_32 key_len, prefix_len;
+   png_uint_32 key_len;
    size_t lang_len, lang_key_len;
-   png_byte new_key[82];
+   png_byte new_key[80];
+   png_byte comp_flag;
    compression_state comp;
+   png_chunk_len cl;
+   png_chunk_writer cw;
 
    png_debug(1, "in png_write_iTXt");
 
@@ -1704,20 +1889,17 @@ png_write_iTXt(png_struct *png_ptr, int compression, const char *key,
    {
       case PNG_ITXT_COMPRESSION_NONE:
       case PNG_TEXT_COMPRESSION_NONE:
-         compression = new_key[++key_len] = 0; /* no compression */
+         comp_flag = 0; /* no compression */
          break;
 
       case PNG_TEXT_COMPRESSION_zTXt:
       case PNG_ITXT_COMPRESSION_zTXt:
-         compression = new_key[++key_len] = 1; /* compressed */
+         comp_flag = 1; /* compressed */
          break;
 
       default:
          png_error(png_ptr, "iTXt: invalid compression");
    }
-
-   new_key[++key_len] = PNG_COMPRESSION_TYPE_BASE;
-   ++key_len; /* for the keyword separator */
 
    /* We leave it to the application to meet PNG-1.0 requirements on the
     * contents of the text.  PNG-1.0 through PNG-1.2 discourage the use of
@@ -1729,55 +1911,57 @@ png_write_iTXt(png_struct *png_ptr, int compression, const char *key,
     *
     * TODO: validate the language tag correctly (see the spec.)
     */
-   if (lang == NULL) lang = ""; /* empty language is valid */
-   lang_len = strlen(lang)+1;
-   if (lang_key == NULL) lang_key = ""; /* may be empty */
-   lang_key_len = strlen(lang_key)+1;
-   if (text == NULL) text = ""; /* may be empty */
+   if (lang == NULL)
+      lang = ""; /* empty language is valid */
+   lang_len = strlen(lang) + 1;
+   if (lang_key == NULL)
+      lang_key = ""; /* may be empty */
+   lang_key_len = strlen(lang_key) + 1;
+   if (text == NULL)
+      text = ""; /* may be empty */
 
-   prefix_len = key_len;
-   if (lang_len > PNG_UINT_31_MAX-prefix_len)
-      prefix_len = PNG_UINT_31_MAX;
-   else
-      prefix_len = (png_uint_32)(prefix_len + lang_len);
-
-   if (lang_key_len > PNG_UINT_31_MAX-prefix_len)
-      prefix_len = PNG_UINT_31_MAX;
-   else
-      prefix_len = (png_uint_32)(prefix_len + lang_key_len);
+   png_cl_init(&cl);
+   (void)png_cl_add(&cl, (size_t)key_len + 1);
+   (void)png_cl_add(&cl, 2); /* compression flag + compression method */
+   (void)png_cl_add(&cl, lang_len);
+   (void)png_cl_add(&cl, lang_key_len);
+   if (cl.overflow != 0)
+      png_error(png_ptr, "iTXt: chunk length exceeds PNG maximum");
 
    png_text_compress_init(&comp, (const png_byte *)text, strlen(text));
 
-   if (compression != 0)
+   if (comp_flag != 0)
    {
-      if (png_text_compress(png_ptr, png_iTXt, &comp, prefix_len) != Z_OK)
+      if (png_text_compress(png_ptr, png_iTXt, &comp, cl.total) != Z_OK)
          png_error(png_ptr, png_ptr->zstream.msg);
+
+      if (!png_cl_add(&cl, comp.output_len))
+         png_error(png_ptr, "iTXt: chunk length exceeds PNG maximum");
    }
 
    else
    {
-      if (comp.input_len > PNG_UINT_31_MAX-prefix_len)
+      if (!png_cl_add(&cl, comp.input_len))
          png_error(png_ptr, "iTXt: uncompressed text too long");
 
       /* So the string will fit in a chunk: */
       comp.output_len = (png_uint_32)/*SAFE*/comp.input_len;
    }
 
-   png_write_chunk_header(png_ptr, png_iTXt, comp.output_len + prefix_len);
+   png_cw_start(&cw, png_ptr, png_iTXt, cl.total);
+   png_cw_write_bytes(&cw, new_key, (size_t)key_len + 1);
+   png_cw_write_byte(&cw, comp_flag);
+   png_cw_write_byte(&cw, PNG_COMPRESSION_TYPE_BASE);
+   png_cw_write_bytes(&cw, (const png_byte *)lang, lang_len);
+   png_cw_write_bytes(&cw, (const png_byte *)lang_key, lang_key_len);
 
-   png_write_chunk_data(png_ptr, new_key, key_len);
-
-   png_write_chunk_data(png_ptr, (const png_byte *)lang, lang_len);
-
-   png_write_chunk_data(png_ptr, (const png_byte *)lang_key, lang_key_len);
-
-   if (compression != 0)
-      png_write_compressed_data_out(png_ptr, &comp);
+   if (comp_flag != 0)
+      png_cw_write_compressed(&cw, &comp);
 
    else
-      png_write_chunk_data(png_ptr, (const png_byte *)text, comp.output_len);
+      png_cw_write_bytes(&cw, (const png_byte *)text, comp.output_len);
 
-   png_write_chunk_end(png_ptr);
+   png_cw_finish(&cw);
 }
 #endif
 
@@ -1809,16 +1993,22 @@ png_write_pCAL(png_struct *png_ptr, char *purpose, png_int_32 X0,
     char **params)
 {
    png_uint_32 purpose_len;
-   size_t units_len, total_len;
-   size_t *params_len;
-   png_byte buf[10];
+   size_t units_len;
    png_byte new_purpose[80];
+   png_chunk_len cl;
+   png_chunk_writer cw;
    int i;
 
    png_debug1(1, "in png_write_pCAL (%d parameters)", nparams);
 
-   if (type >= PNG_EQUATION_LAST)
+   if (type < 0 || type >= PNG_EQUATION_LAST)
       png_error(png_ptr, "Unrecognized equation type for pCAL chunk");
+
+   if (nparams < 0 || nparams > 255)
+      png_error(png_ptr, "pCAL: invalid parameter count");
+
+   if (units == NULL || (nparams > 0 && params == NULL))
+      png_error(png_ptr, "pCAL: invalid parameters");
 
    purpose_len = png_check_keyword(png_ptr, purpose, new_purpose);
 
@@ -1830,39 +2020,48 @@ png_write_pCAL(png_struct *png_ptr, char *purpose, png_int_32 X0,
    png_debug1(3, "pCAL purpose length = %d", (int)purpose_len);
    units_len = strlen(units) + (nparams == 0 ? 0 : 1);
    png_debug1(3, "pCAL units length = %d", (int)units_len);
-   total_len = purpose_len + units_len + 10;
 
-   params_len = (size_t *)png_malloc(png_ptr,
-       (size_t)nparams * (sizeof (size_t)));
+   png_cl_init(&cl);
+   (void)png_cl_add(&cl, (size_t)purpose_len);
+   (void)png_cl_add(&cl, 10); /* X0 + X1 + type + nparams */
+   (void)png_cl_add(&cl, units_len);
 
    /* Find the length of each parameter, making sure we don't count the
     * null terminator for the last parameter.
     */
    for (i = 0; i < nparams; i++)
    {
-      params_len[i] = strlen(params[i]) + (i == nparams - 1 ? 0 : 1);
+      size_t param_len;
+
+      if (params[i] == NULL)
+         png_error(png_ptr, "pCAL: NULL parameter");
+
+      param_len = strlen(params[i]) + (i == nparams - 1 ? 0 : 1);
       png_debug2(3, "pCAL parameter %d length = %lu", i,
-          (unsigned long)params_len[i]);
-      total_len += params_len[i];
+          (unsigned long)param_len);
+      (void)png_cl_add(&cl, param_len);
    }
 
-   png_debug1(3, "pCAL total length = %d", (int)total_len);
-   png_write_chunk_header(png_ptr, png_pCAL, (png_uint_32)total_len);
-   png_write_chunk_data(png_ptr, new_purpose, purpose_len);
-   png_save_int_32(buf, X0);
-   png_save_int_32(buf + 4, X1);
-   buf[8] = (png_byte)type;
-   buf[9] = (png_byte)nparams;
-   png_write_chunk_data(png_ptr, buf, 10);
-   png_write_chunk_data(png_ptr, (const png_byte *)units, (size_t)units_len);
+   if (cl.overflow != 0)
+      png_error(png_ptr, "pCAL: chunk length exceeds PNG maximum");
+
+   png_debug1(3, "pCAL total length = %lu", (unsigned long)cl.total);
+   png_cw_start(&cw, png_ptr, png_pCAL, cl.total);
+   png_cw_write_bytes(&cw, new_purpose, (size_t)purpose_len);
+   png_cw_write_i32(&cw, X0);
+   png_cw_write_i32(&cw, X1);
+   png_cw_write_byte(&cw, (png_byte)type);
+   png_cw_write_byte(&cw, (png_byte)nparams);
+   png_cw_write_bytes(&cw, (const png_byte *)units, units_len);
 
    for (i = 0; i < nparams; i++)
    {
-      png_write_chunk_data(png_ptr, (const png_byte *)params[i], params_len[i]);
+      size_t param_len = strlen(params[i]) + (i == nparams - 1 ? 0 : 1);
+
+      png_cw_write_bytes(&cw, (const png_byte *)params[i], param_len);
    }
 
-   png_free(png_ptr, params_len);
-   png_write_chunk_end(png_ptr);
+   png_cw_finish(&cw);
 }
 #endif
 
@@ -1872,27 +2071,32 @@ void /* PRIVATE */
 png_write_sCAL_s(png_struct *png_ptr, int unit, const char *width,
     const char *height)
 {
-   png_byte buf[64];
-   size_t wlen, hlen, total_len;
+   size_t wlen, hlen;
+   png_chunk_len cl;
+   png_chunk_writer cw;
 
    png_debug(1, "in png_write_sCAL_s");
 
+   if (width == NULL || height == NULL)
+      png_error(png_ptr, "sCAL: invalid dimensions");
+
    wlen = strlen(width);
    hlen = strlen(height);
-   total_len = wlen + hlen + 2;
 
-   if (total_len > 64)
-   {
-      png_warning(png_ptr, "Can't write sCAL (buffer too small)");
-      return;
-   }
+   png_cl_init(&cl);
+   (void)png_cl_add(&cl, 1);
+   (void)png_cl_add(&cl, wlen);
+   (void)png_cl_add(&cl, 1); /* NUL separator after width */
+   (void)png_cl_add(&cl, hlen);
+   if (cl.overflow != 0)
+      png_error(png_ptr, "sCAL: chunk length exceeds PNG maximum");
 
-   buf[0] = (png_byte)unit;
-   memcpy(buf + 1, width, wlen + 1);      /* Append the '\0' here */
-   memcpy(buf + wlen + 2, height, hlen);  /* Do NOT append the '\0' here */
-
-   png_debug1(3, "sCAL total length = %u", (unsigned int)total_len);
-   png_write_complete_chunk(png_ptr, png_sCAL, buf, total_len);
+   png_debug1(3, "sCAL total length = %lu", (unsigned long)cl.total);
+   png_cw_start(&cw, png_ptr, png_sCAL, cl.total);
+   png_cw_write_byte(&cw, (png_byte)unit);
+   png_cw_write_bytes(&cw, (const png_byte *)width, wlen + 1);
+   png_cw_write_bytes(&cw, (const png_byte *)height, hlen);
+   png_cw_finish(&cw);
 }
 #endif
 
@@ -2008,16 +2212,21 @@ png_write_fcTL(png_struct *png_ptr,
 void /* PRIVATE */
 png_write_fdAT(png_struct *png_ptr, const png_byte *data, size_t length)
 {
-   png_byte buf[4];
+   png_chunk_len cl;
+   png_chunk_writer cw;
 
-   png_write_chunk_header(png_ptr, png_fdAT, (png_uint_32)(4 + length));
+   if (length > 0 && data == NULL)
+      png_error(png_ptr, "fdAT: NULL data");
 
-   png_save_uint_32(buf, png_ptr->next_seq_num);
-   png_write_chunk_data(png_ptr, buf, 4);
+   png_cl_init(&cl);
+   (void)png_cl_add(&cl, 4);
+   if (!png_cl_add(&cl, length))
+      png_error(png_ptr, "fdAT: chunk length exceeds PNG maximum");
 
-   png_write_chunk_data(png_ptr, data, length);
-
-   png_write_chunk_end(png_ptr);
+   png_cw_start(&cw, png_ptr, png_fdAT, cl.total);
+   png_cw_write_u32(&cw, png_ptr->next_seq_num);
+   png_cw_write_bytes(&cw, data, length);
+   png_cw_finish(&cw);
 
    png_ptr->next_seq_num++;
 }
