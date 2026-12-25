@@ -491,7 +491,18 @@ png_push_save_buffer(png_struct *png_ptr)
          png_error(png_ptr, "Potential overflow of save_buffer");
       }
 
+      /* Grow geometrically.  The previous fixed 256-byte slack meant that
+       * a large chunk fed to the progressive reader in small pieces was
+       * copied in full on (almost) every png_process_data call, making
+       * the accumulation quadratic in the chunk length.  Doubling keeps
+       * the total copying linear; capacity stays below twice the amount
+       * of data actually buffered.
+       */
       new_max = png_ptr->save_buffer_size + png_ptr->current_buffer_size + 256;
+
+      if (png_ptr->save_buffer_max <= PNG_SIZE_MAX / 2 &&
+          new_max < png_ptr->save_buffer_max * 2)
+         new_max = png_ptr->save_buffer_max * 2;
       old_buffer = png_ptr->save_buffer;
       png_ptr->save_buffer = (png_byte *)png_malloc_warn(png_ptr,
           (size_t)new_max);
