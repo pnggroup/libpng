@@ -1700,13 +1700,20 @@ png_init_read_transformations(png_struct *png_ptr)
             if (png_ptr->background_gamma_type == PNG_BACKGROUND_GAMMA_FILE)
             {
 
-               back.red = png_ptr->gamma_table[png_ptr->background.red];
-               back.green = png_ptr->gamma_table[png_ptr->background.green];
-               back.blue = png_ptr->gamma_table[png_ptr->background.blue];
+               png_byte red = (png_byte)(png_ptr->background.red > 255 ?
+                  255 : png_ptr->background.red);
+               png_byte green = (png_byte)(png_ptr->background.green > 255 ?
+                  255 : png_ptr->background.green);
+               png_byte blue = (png_byte)(png_ptr->background.blue > 255 ?
+                  255 : png_ptr->background.blue);
 
-               back_1.red = png_ptr->gamma_to_1[png_ptr->background.red];
-               back_1.green = png_ptr->gamma_to_1[png_ptr->background.green];
-               back_1.blue = png_ptr->gamma_to_1[png_ptr->background.blue];
+               back.red = png_ptr->gamma_table[red];
+               back.green = png_ptr->gamma_table[green];
+               back.blue = png_ptr->gamma_table[blue];
+
+               back_1.red = png_ptr->gamma_to_1[red];
+               back_1.green = png_ptr->gamma_to_1[green];
+               back_1.blue = png_ptr->gamma_to_1[blue];
             }
             else
             {
