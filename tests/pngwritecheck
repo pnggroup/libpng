@@ -1,0 +1,4 @@
+#!/bin/sh
+
+# Verify filter choices and residuals using an independent predictor.
+exec ./pngwritecheck

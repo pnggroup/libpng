@@ -453,9 +453,9 @@
 #define PNG_FLAG_BENIGN_ERRORS_WARN     0x100000U /* Added to libpng-1.4.0 */
 #define PNG_FLAG_APP_WARNINGS_WARN      0x200000U /* Added to libpng-1.6.0 */
 #define PNG_FLAG_APP_ERRORS_WARN        0x400000U /* Added to libpng-1.6.0 */
-                                  /*    0x800000U    unused */
-                                  /*   0x1000000U    unused */
-                                  /*   0x2000000U    unused */
+#define PNG_FLAG_WRITE_CPU_CHECKED      0x800000U
+#define PNG_FLAG_WRITE_AVX2            0x1000000U
+#define PNG_FLAG_WRITE_AVX512          0x2000000U
                                   /*   0x4000000U    unused */
                                   /*   0x8000000U    unused */
                                   /*  0x10000000U    unused */

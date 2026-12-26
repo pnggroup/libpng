@@ -624,9 +624,9 @@ setting sCAL_PRECISION default 5
 # such code to be completely disabled.  See pngsimd.c for more discussion about
 # the advantages and disadvantages of target specific code.
 #
-# At present target specific code is available only for read operations, so:
+# The writer detects its own filter implementations independently of READ.
 
-option TARGET_SPECIFIC_CODE requires READ
+option TARGET_SPECIFIC_CODE if READ, WRITE_FILTER
 
 # Ancillary chunks
 chunk bKGD

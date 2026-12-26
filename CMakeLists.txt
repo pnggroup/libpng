@@ -336,6 +336,10 @@ set(libpng_private_hdrs
     pngdebug.h
     pnginfo.h
     pngstruct.h
+    pngwsimd.h
+    pngwfilter.h
+    arm/filter_write.h
+    intel/filter_write.h
 )
 if(AWK)
   list(APPEND libpng_private_hdrs "${CMAKE_CURRENT_BINARY_DIR}/pngprefix.h")
@@ -369,6 +373,9 @@ set(pngvalid_sources
 )
 set(pngstest_sources
     contrib/libtests/pngstest.c
+)
+set(pngwritecheck_sources
+    contrib/libtests/pngwritecheck.c
 )
 set(pnggetset_sources
     contrib/libtests/pnggetset.c
@@ -504,6 +511,12 @@ if(PNG_FRAMEWORK)
                         PUBLIC ${PNG_LINK_LIBRARIES})
 endif()
 
+if(NOT PNG_HARDWARE_OPTIMIZATIONS)
+  foreach(png_target IN LISTS PNG_LIBRARY_TARGETS)
+    target_compile_definitions(${png_target} PRIVATE PNG_NO_HARDWARE)
+  endforeach()
+endif()
+
 if(NOT PNG_LIBRARY_TARGETS)
   message(SEND_ERROR "No library variant selected to build. "
                      "Please enable at least one of the following options: "
@@ -540,6 +553,13 @@ if(PNG_TESTS AND PNG_SHARED)
   png_add_test(NAME pngtest-png-3
                COMMAND pngtest
                FILES "${TEST_PNG3_PNGS}")
+
+  # Independently verify adaptive write filtering and residuals.
+  add_executable(pngwritecheck ${pngwritecheck_sources})
+  target_link_libraries(pngwritecheck PRIVATE png_shared ZLIB::ZLIB)
+  # Use the exit status directly to skip reduced-feature builds.
+  add_test(NAME pngwritecheck COMMAND pngwritecheck)
+  set_tests_properties(pngwritecheck PROPERTIES SKIP_RETURN_CODE 77)
 
   # pnggetset test:
   # Getter-to-setter roundtrips for various chunk types.
