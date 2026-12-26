@@ -53,7 +53,7 @@ flush_data(png_structp pp)
 
 static int
 encode(unsigned int width, unsigned int bpp, unsigned int height,
-    const int *masks)
+    const int *masks, int bgr)
 {
    png_structp pp = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL,
        NULL, NULL);
@@ -89,6 +89,12 @@ encode(unsigned int width, unsigned int bpp, unsigned int height,
 #endif
    png_set_filter(pp, 0, masks[0]);
    png_write_info(pp, ip);
+#ifdef PNG_WRITE_BGR_SUPPORTED
+   if (bgr)
+      png_set_bgr(pp);
+#else
+   (void)bgr;
+#endif
    for (y = 0; y < height; ++y)
    {
       if (y > 0 && masks[y] != masks[y-1])
@@ -151,7 +157,8 @@ check(unsigned int width, unsigned int bpp, unsigned int height,
     const int *masks)
 {
    unsigned int y, n = width * bpp;
-   if (!encode(width, bpp, height, masks) || !inflate_rows((n+1U)*height))
+   if (!encode(width, bpp, height, masks, 0) ||
+       !inflate_rows((n+1U)*height))
    {
       fprintf(stderr, "pngwritecheck: invalid PNG for width %u\n", width);
       return 0;
@@ -250,6 +257,41 @@ test_masks(unsigned int width, unsigned int bpp)
    return check(width, bpp, NROWS, masks);
 }
 
+#ifdef PNG_WRITE_BGR_SUPPORTED
+static int
+check_bgra(unsigned int width)
+{
+   unsigned int i;
+   int mask = PNG_FILTER_NONE;
+
+   /* Vary each channel independently, including fully transparent pixels. */
+   for (i = 0; i < width; ++i)
+   {
+      pixels[0][4*i] = (png_byte)(i*13+88);
+      pixels[0][4*i+1] = (png_byte)(i*3+19);
+      pixels[0][4*i+2] = (png_byte)(i*29+47);
+      pixels[0][4*i+3] = (png_byte)(i*5);
+   }
+
+   if (!encode(width, 4, 1, &mask, 1) || !inflate_rows(4*width+1) ||
+       raw[0] != PNG_FILTER_VALUE_NONE)
+      return 0;
+
+   for (i = 0; i < width; ++i)
+   {
+      const png_byte *p = pixels[0]+4*i;
+      const png_byte *r = raw+1+4*i;
+      if (p[0] != r[2] || p[1] != r[1] || p[2] != r[0] || p[3] != r[3])
+      {
+         fprintf(stderr, "pngwritecheck: BGRA mismatch at %u of %u\n",
+             i, width);
+         return 0;
+      }
+   }
+   return 1;
+}
+#endif
+
 /* Each two-pixel group exercises four distinct predictor inputs on row 1.
  * Pad both ends so every triple is tested in a vector interior,
  * even on implementations which handle the ends with scalar code.
@@ -310,6 +352,12 @@ main(int argc, char **argv)
          if ((exhaustive || widths[i] <= 513) &&
              !test_masks(widths[i], pixel_sizes[j]))
             return 1;
+
+#ifdef PNG_WRITE_BGR_SUPPORTED
+   for (i = 0; i < sizeof widths / sizeof widths[0]; ++i)
+      if (!check_bgra(widths[i]))
+         return 1;
+#endif
 
    if (exhaustive)
    {
