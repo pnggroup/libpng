@@ -336,6 +336,10 @@ set(libpng_private_hdrs
     pngdebug.h
     pnginfo.h
     pngstruct.h
+    pngwsimd.h
+    pngwfilter.h
+    arm/filter_write.h
+    intel/filter_write.h
 )
 if(AWK)
   list(APPEND libpng_private_hdrs "${CMAKE_CURRENT_BINARY_DIR}/pngprefix.h")
@@ -505,6 +509,12 @@ if(PNG_FRAMEWORK)
                              INTERFACE "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/libpng${PNGLIB_ABI_VERSION}>")
   target_link_libraries(png_framework
                         PUBLIC ${PNG_LINK_LIBRARIES})
+endif()
+
+if(NOT PNG_HARDWARE_OPTIMIZATIONS)
+  foreach(png_target IN LISTS PNG_LIBRARY_TARGETS)
+    target_compile_definitions(${png_target} PRIVATE PNG_NO_HARDWARE)
+  endforeach()
 endif()
 
 if(NOT PNG_LIBRARY_TARGETS)
