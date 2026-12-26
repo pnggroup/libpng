@@ -1802,16 +1802,16 @@ PNG_EXPORT(93, void, png_progressive_combine_row,
 
 PNG_EXPORTA(94, png_voidp, png_malloc,
    (png_const_structrp png_ptr, png_alloc_size_t size),
-   PNG_ALLOCATED);
+   PNG_ALLOCATED PNG_ALLOC_SIZE(2));
 /* Added at libpng version 1.4.0 */
 PNG_EXPORTA(95, png_voidp, png_calloc,
    (png_const_structrp png_ptr, png_alloc_size_t size),
-   PNG_ALLOCATED);
+   PNG_ALLOCATED PNG_ALLOC_SIZE(2));
 
 /* Added at libpng version 1.2.4 */
 PNG_EXPORTA(96, png_voidp, png_malloc_warn,
    (png_const_structrp png_ptr, png_alloc_size_t size),
-   PNG_ALLOCATED);
+   PNG_ALLOCATED PNG_ALLOC_SIZE(2));
 
 /* Frees a pointer allocated by png_malloc() */
 PNG_EXPORT(97, void, png_free,
@@ -1855,7 +1855,7 @@ PNG_EXPORT(99, void, png_data_freer,
 #ifdef PNG_USER_MEM_SUPPORTED
 PNG_EXPORTA(100, png_voidp, png_malloc_default,
    (png_const_structrp png_ptr, png_alloc_size_t size),
-   PNG_ALLOCATED PNG_DEPRECATED);
+   PNG_ALLOCATED PNG_ALLOC_SIZE(2) PNG_DEPRECATED);
 PNG_EXPORTA(101, void, png_free_default,
    (png_const_structrp png_ptr, png_voidp ptr),
    PNG_DEPRECATED);

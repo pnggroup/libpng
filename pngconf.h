@@ -326,6 +326,11 @@
    * version 1.2.41.  Disabling these removes the warnings but may also produce
    * less efficient code.
    */
+#  if defined(__has_attribute) && !defined(PNG_ALLOC_SIZE)
+#    if __has_attribute(__alloc_size__)
+#      define PNG_ALLOC_SIZE(n) __attribute__((__alloc_size__(n)))
+#    endif
+#  endif
 #  if defined(__clang__) && defined(__has_attribute)
    /* Clang defines both __clang__ and __GNUC__. Check __clang__ first. */
 #    if !defined(PNG_USE_RESULT) && __has_attribute(__warn_unused_result__)
@@ -424,6 +429,9 @@
 #endif
 #ifndef PNG_ALLOCATED
 #  define PNG_ALLOCATED   /* The result of the function is new memory */
+#endif
+#ifndef PNG_ALLOC_SIZE
+#  define PNG_ALLOC_SIZE(n) /* Argument n gives the allocation size in bytes */
 #endif
 #ifndef PNG_PRIVATE
 #  define PNG_PRIVATE     /* This is a private libpng function */
