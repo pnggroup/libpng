@@ -588,6 +588,10 @@ set(libpng_private_hdrs
     pngdebug.h
     pnginfo.h
     pngstruct.h
+    pngwsimd.h
+    pngwfilter.h
+    arm/filter_write.h
+    intel/filter_write.h
 )
 if(AWK)
   list(APPEND libpng_private_hdrs "${CMAKE_CURRENT_BINARY_DIR}/pngprefix.h")

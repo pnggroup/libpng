@@ -2438,6 +2438,24 @@ png_setup_filter(png_struct *pp, size_t n, unsigned int bpp, int type,
    }
    return sum;
 }
+
+typedef struct
+{
+   /* Generate one filter (and optionally score it), or score all five
+    * together without writing any trial rows.
+    */
+   size_t (*filter)(png_struct *, size_t, unsigned int, int, size_t,
+       png_byte *);
+   void (*score)(png_struct *, size_t, unsigned int, size_t *);
+} png_write_filters;
+
+static const png_write_filters png_scalar_filters =
+{
+   png_setup_filter,
+   png_score_row
+};
+
+#include "pngwsimd.h"
 #endif /* WRITE_FILTER */
 
 void /* PRIVATE */
@@ -2452,6 +2470,7 @@ png_write_find_filter(png_structrp png_ptr, png_row_infop row_info)
    size_t mins = PNG_SIZE_MAX - 256;
    png_bytep best_row = png_ptr->row_buf;
    int type, fixed, repeated;
+   const png_write_filters *filters = &png_scalar_filters;
 
    png_debug(1, "in png_write_find_filter");
 
@@ -2515,20 +2534,37 @@ png_write_find_filter(png_structrp png_ptr, png_row_infop row_info)
        row_bytes >= 96 &&
        memcmp(best_row+1, png_ptr->prev_row+1, row_bytes) == 0;
 
+#ifdef PNG_W_SIMD
+   if (row_bytes < PNG_SIZE_MAX/128)
+   {
+      const png_write_filters *simd =
+          png_get_write_filter(png_ptr, row_bytes, bpp);
+      if (simd != NULL)
+         filters = simd;
+   }
+#endif
+
    /* For the full mask the five scores can share all their input
     * loads. Generate just the winning row. Still advance the trial
     * buffers on every strict improvement, in the usual filter order.
     * Use the general path for short scalar rows.
     */
    if (filter_to_do == PNG_ALL_FILTERS && !repeated &&
-       row_bytes >= 16)
+       (filters != &png_scalar_filters || row_bytes >= 16))
    {
       size_t scores[5];
       int winner = PNG_FILTER_VALUE_NONE;
 
+#ifdef PNG_W_X86
+      if (row_bytes <= 16 && filters != &png_scalar_filters)
+      {
+         best_row = png_filter_tiny_row(png_ptr, (unsigned int)row_bytes, bpp);
+         goto emit;
+      }
+#endif
       png_score_first_pixel(png_ptr->row_buf+1, png_ptr->prev_row+1,
           bpp, scores);
-      png_score_row(png_ptr, row_bytes, bpp, scores);
+      filters->score(png_ptr, row_bytes, bpp, scores);
       for (type = PNG_FILTER_VALUE_SUB; type <= PNG_FILTER_VALUE_PAETH; ++type)
       {
          if (scores[type] < scores[winner])
@@ -2539,8 +2575,7 @@ png_write_find_filter(png_structrp png_ptr, png_row_infop row_info)
       }
 
       if (winner != PNG_FILTER_VALUE_NONE)
-         (void)png_setup_filter(png_ptr, row_bytes, bpp, winner, 0,
-             best_row);
+         (void)filters->filter(png_ptr, row_bytes, bpp, winner, 0, best_row);
       goto emit;
    }
 
@@ -2561,7 +2596,7 @@ png_write_find_filter(png_structrp png_ptr, png_row_infop row_info)
          sum = 0;
       }
       else
-         sum = png_setup_filter(png_ptr, row_bytes, bpp, type,
+         sum = filters->filter(png_ptr, row_bytes, bpp, type,
              fixed ? 0 : mins, png_ptr->try_row);
 
       if (fixed)
