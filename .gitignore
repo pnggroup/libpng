@@ -149,6 +149,7 @@ pngprefix.h
 /pngcp
 /pngfix
 /pnggetset
+/pngwritecheck
 /pngimage
 /pnginterlace
 /pngreadend

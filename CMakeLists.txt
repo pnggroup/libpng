@@ -627,6 +627,9 @@ set(pngvalid_sources
 set(pngstest_sources
     contrib/libtests/pngstest.c
 )
+set(pngwritecheck_sources
+    contrib/libtests/pngwritecheck.c
+)
 set(pnggetset_sources
     contrib/libtests/pnggetset.c
 )
@@ -797,6 +800,13 @@ if(PNG_TESTS AND PNG_SHARED)
   png_add_test(NAME pngtest-png-3
                COMMAND pngtest
                FILES "${TEST_PNG3_PNGS}")
+
+  # Independently verify adaptive write filtering and residuals.
+  add_executable(pngwritecheck ${pngwritecheck_sources})
+  target_link_libraries(pngwritecheck PRIVATE png_shared ZLIB::ZLIB)
+  # Use the exit status directly to skip reduced-feature builds.
+  add_test(NAME pngwritecheck COMMAND pngwritecheck)
+  set_tests_properties(pngwritecheck PROPERTIES SKIP_RETURN_CODE 77)
 
   # pnggetset test:
   # Getter-to-setter roundtrips for various chunk types.
