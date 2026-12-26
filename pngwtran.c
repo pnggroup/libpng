@@ -562,7 +562,34 @@ png_do_write_transformations(png_structrp png_ptr, png_row_infop row_info)
 
 #ifdef PNG_WRITE_BGR_SUPPORTED
    if ((png_ptr->transformations & PNG_BGR) != 0)
-      png_do_bgr(row_info, png_ptr->row_buf + 1);
+   {
+      if (sizeof (png_uint_32) == 4 &&
+          row_info->color_type == PNG_COLOR_TYPE_RGB_ALPHA &&
+          row_info->bit_depth == 8)
+      {
+         /* Exchange red and blue by XORing their difference into
+          * both bytes. Mask the lower of the two in host byte order.
+          * Whole-pixel loads and stores let the compiler vectorize
+          * the loop without gathering or scattering individual bytes.
+          */
+         static const png_byte red_blue[4] = { 255, 0, 255, 0 };
+         png_uint_32 mask, i, width = row_info->width;
+         png_byte *rp = png_ptr->row_buf + 1;
+
+         memcpy(&mask, red_blue, 4);
+         mask &= 0xffffU;
+         for (i = 0; i < width; ++i, rp += 4)
+         {
+            png_uint_32 pixel, swap;
+            memcpy(&pixel, rp, 4);
+            swap = (pixel ^ (pixel >> 16)) & mask;
+            pixel ^= swap | (swap << 16);
+            memcpy(rp, &pixel, 4);
+         }
+      }
+      else
+         png_do_bgr(row_info, png_ptr->row_buf + 1);
+   }
 #endif
 
 #ifdef PNG_WRITE_INVERT_SUPPORTED

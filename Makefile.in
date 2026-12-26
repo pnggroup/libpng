@@ -103,11 +103,11 @@ POST_UNINSTALL = :
 build_triplet = @build@
 host_triplet = @host@
 @ENABLE_TESTS_TRUE@check_PROGRAMS = pngtest$(EXEEXT) \
-@ENABLE_TESTS_TRUE@	pnggetset$(EXEEXT) pngreadend$(EXEEXT) \
-@ENABLE_TESTS_TRUE@	pngunknown$(EXEEXT) pngstest$(EXEEXT) \
-@ENABLE_TESTS_TRUE@	pngvalid$(EXEEXT) pngimage$(EXEEXT) \
-@ENABLE_TESTS_TRUE@	pnginterlace$(EXEEXT) pngcp$(EXEEXT) \
-@ENABLE_TESTS_TRUE@	$(am__EXEEXT_1)
+@ENABLE_TESTS_TRUE@	pngwritecheck$(EXEEXT) pnggetset$(EXEEXT) \
+@ENABLE_TESTS_TRUE@	pngreadend$(EXEEXT) pngunknown$(EXEEXT) \
+@ENABLE_TESTS_TRUE@	pngstest$(EXEEXT) pngvalid$(EXEEXT) \
+@ENABLE_TESTS_TRUE@	pngimage$(EXEEXT) pnginterlace$(EXEEXT) \
+@ENABLE_TESTS_TRUE@	pngcp$(EXEEXT) $(am__EXEEXT_1)
 @ENABLE_TESTS_TRUE@@HAVE_CLOCK_GETTIME_TRUE@am__append_1 = timepng
 @ENABLE_TOOLS_TRUE@bin_PROGRAMS = pngfix$(EXEEXT) \
 @ENABLE_TOOLS_TRUE@	png-fix-itxt$(EXEEXT)
@@ -190,13 +190,14 @@ LTLIBRARIES = $(lib_LTLIBRARIES) $(noinst_LTLIBRARIES)
 am__libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@_la_SOURCES_DIST = png.c \
 	pngerror.c pngget.c pngmem.c pngpread.c pngread.c pngrio.c \
 	pngrtran.c pngrutil.c pngset.c pngtrans.c pngwio.c pngwrite.c \
-	pngwtran.c pngwutil.c png.h pngconf.h pngdebug.h pnginfo.h \
-	pngpriv.h pngstruct.h pngusr.dfa arm/arm_init.c \
-	arm/filter_neon_intrinsics.c arm/palette_neon_intrinsics.c \
-	mips/mips_init.c mips/filter_msa_intrinsics.c \
-	mips/filter_mmi_inline_assembly.c intel/intel_init.c \
-	intel/filter_sse2_intrinsics.c powerpc/powerpc_init.c \
-	powerpc/filter_vsx_intrinsics.c
+	pngwtran.c pngwutil.c pngwsimd.h pngwfilter.h \
+	arm/filter_write.h intel/filter_write.h png.h pngconf.h \
+	pngdebug.h pnginfo.h pngpriv.h pngstruct.h pngusr.dfa \
+	arm/arm_init.c arm/filter_neon_intrinsics.c \
+	arm/palette_neon_intrinsics.c mips/mips_init.c \
+	mips/filter_msa_intrinsics.c mips/filter_mmi_inline_assembly.c \
+	intel/intel_init.c intel/filter_sse2_intrinsics.c \
+	powerpc/powerpc_init.c powerpc/filter_vsx_intrinsics.c
 am__dirstamp = $(am__leading_dot)dirstamp
 @PNG_ARM_NEON_TRUE@am__objects_1 = arm/arm_init.lo \
 @PNG_ARM_NEON_TRUE@	arm/filter_neon_intrinsics.lo \
@@ -296,6 +297,10 @@ am__pngvalid_SOURCES_DIST = contrib/libtests/pngvalid.c
 @ENABLE_TESTS_TRUE@am_pngvalid_OBJECTS =  \
 @ENABLE_TESTS_TRUE@	contrib/libtests/pngvalid.$(OBJEXT)
 pngvalid_OBJECTS = $(am_pngvalid_OBJECTS)
+am__pngwritecheck_SOURCES_DIST = contrib/libtests/pngwritecheck.c
+@ENABLE_TESTS_TRUE@am_pngwritecheck_OBJECTS =  \
+@ENABLE_TESTS_TRUE@	contrib/libtests/pngwritecheck.$(OBJEXT)
+pngwritecheck_OBJECTS = $(am_pngwritecheck_OBJECTS)
 am__timepng_SOURCES_DIST = contrib/libtests/timepng.c
 @ENABLE_TESTS_TRUE@am_timepng_OBJECTS =  \
 @ENABLE_TESTS_TRUE@	contrib/libtests/timepng.$(OBJEXT)
@@ -319,6 +324,8 @@ timepng_OBJECTS = $(am_timepng_OBJECTS)
 @ENABLE_TESTS_TRUE@pngunknown_DEPENDENCIES =  \
 @ENABLE_TESTS_TRUE@	libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 @ENABLE_TESTS_TRUE@pngvalid_DEPENDENCIES =  \
+@ENABLE_TESTS_TRUE@	libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
+@ENABLE_TESTS_TRUE@pngwritecheck_DEPENDENCIES =  \
 @ENABLE_TESTS_TRUE@	libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 @ENABLE_TESTS_TRUE@timepng_DEPENDENCIES =  \
 @ENABLE_TESTS_TRUE@	libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
@@ -356,6 +363,7 @@ am__depfiles_remade = ./$(DEPDIR)/png.Plo ./$(DEPDIR)/pngerror.Plo \
 	contrib/libtests/$(DEPDIR)/pngstest.Po \
 	contrib/libtests/$(DEPDIR)/pngunknown.Po \
 	contrib/libtests/$(DEPDIR)/pngvalid.Po \
+	contrib/libtests/$(DEPDIR)/pngwritecheck.Po \
 	contrib/libtests/$(DEPDIR)/timepng.Po \
 	contrib/tools/$(DEPDIR)/png-fix-itxt.Po \
 	contrib/tools/$(DEPDIR)/pngcp.Po \
@@ -399,7 +407,8 @@ SOURCES = $(libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@_la_SOURCES) \
 	$(pnggetset_SOURCES) $(pngimage_SOURCES) \
 	$(pnginterlace_SOURCES) $(pngreadend_SOURCES) \
 	$(pngstest_SOURCES) $(pngtest_SOURCES) $(pngunknown_SOURCES) \
-	$(pngvalid_SOURCES) $(timepng_SOURCES)
+	$(pngvalid_SOURCES) $(pngwritecheck_SOURCES) \
+	$(timepng_SOURCES)
 DIST_SOURCES =  \
 	$(am__libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@_la_SOURCES_DIST) \
 	$(am__libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@lsx_la_SOURCES_DIST) \
@@ -409,7 +418,8 @@ DIST_SOURCES =  \
 	$(am__pngimage_SOURCES_DIST) $(am__pnginterlace_SOURCES_DIST) \
 	$(am__pngreadend_SOURCES_DIST) $(am__pngstest_SOURCES_DIST) \
 	$(am__pngtest_SOURCES_DIST) $(am__pngunknown_SOURCES_DIST) \
-	$(am__pngvalid_SOURCES_DIST) $(am__timepng_SOURCES_DIST)
+	$(am__pngvalid_SOURCES_DIST) $(am__pngwritecheck_SOURCES_DIST) \
+	$(am__timepng_SOURCES_DIST)
 am__can_run_installinfo = \
   case $$AM_UPDATE_INFO_DIR in \
     n|no|NO) false;; \
@@ -833,6 +843,8 @@ ACLOCAL_AMFLAGS = -I scripts/autoconf
 BUILT_SOURCES = pnglibconf.h
 @ENABLE_TESTS_TRUE@pngtest_SOURCES = pngtest.c
 @ENABLE_TESTS_TRUE@pngtest_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
+@ENABLE_TESTS_TRUE@pngwritecheck_SOURCES = contrib/libtests/pngwritecheck.c
+@ENABLE_TESTS_TRUE@pngwritecheck_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 @ENABLE_TESTS_TRUE@pnggetset_SOURCES = contrib/libtests/pnggetset.c
 @ENABLE_TESTS_TRUE@pnggetset_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 @ENABLE_TESTS_TRUE@pngreadend_SOURCES = contrib/libtests/pngreadend.c
@@ -859,6 +871,7 @@ BUILT_SOURCES = pnglibconf.h
 # set of parameters:
 @ENABLE_TESTS_TRUE@TESTS = \
 @ENABLE_TESTS_TRUE@   tests/pngtest-all\
+@ENABLE_TESTS_TRUE@   tests/pngwritecheck\
 @ENABLE_TESTS_TRUE@   tests/pnggetset\
 @ENABLE_TESTS_TRUE@   tests/pngreadend\
 @ENABLE_TESTS_TRUE@   tests/pngvalid-gamma-16-to-8\
@@ -909,10 +922,11 @@ lib_LTLIBRARIES = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@_la_SOURCES = png.c pngerror.c \
 	pngget.c pngmem.c pngpread.c pngread.c pngrio.c pngrtran.c \
 	pngrutil.c pngset.c pngtrans.c pngwio.c pngwrite.c pngwtran.c \
-	pngwutil.c png.h pngconf.h pngdebug.h pnginfo.h pngpriv.h \
-	pngstruct.h pngusr.dfa $(am__append_2) $(am__append_3) \
-	$(am__append_4) $(am__append_5) $(am__append_6) \
-	$(am__append_7)
+	pngwutil.c pngwsimd.h pngwfilter.h arm/filter_write.h \
+	intel/filter_write.h png.h pngconf.h pngdebug.h pnginfo.h \
+	pngpriv.h pngstruct.h pngusr.dfa $(am__append_2) \
+	$(am__append_3) $(am__append_4) $(am__append_5) \
+	$(am__append_6) $(am__append_7)
 @PNG_LOONGARCH_LSX_TRUE@noinst_LTLIBRARIES = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@lsx.la
 @PNG_RISCV_RVV_TRUE@noinst_LTLIBRARIES = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@rvv.la
 @PNG_RISCV_RVV_TRUE@libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@rvv_la_SOURCES = riscv/riscv_init.c\
@@ -1274,6 +1288,13 @@ contrib/libtests/pngvalid.$(OBJEXT): contrib/libtests/$(am__dirstamp) \
 pngvalid$(EXEEXT): $(pngvalid_OBJECTS) $(pngvalid_DEPENDENCIES) $(EXTRA_pngvalid_DEPENDENCIES) 
 	$(AM_JOBSERVER)@rm -f pngvalid$(EXEEXT)
 	$(AM_JOBSERVER)$(AM_V_CCLD)$(LINK) $(pngvalid_OBJECTS) $(pngvalid_LDADD) $(LIBS)
+contrib/libtests/pngwritecheck.$(OBJEXT):  \
+	contrib/libtests/$(am__dirstamp) \
+	contrib/libtests/$(DEPDIR)/$(am__dirstamp)
+
+pngwritecheck$(EXEEXT): $(pngwritecheck_OBJECTS) $(pngwritecheck_DEPENDENCIES) $(EXTRA_pngwritecheck_DEPENDENCIES)
+	$(AM_JOBSERVER)@rm -f pngwritecheck$(EXEEXT)
+	$(AM_JOBSERVER)$(AM_V_CCLD)$(LINK) $(pngwritecheck_OBJECTS) $(pngwritecheck_LDADD) $(LIBS)
 contrib/libtests/timepng.$(OBJEXT): contrib/libtests/$(am__dirstamp) \
 	contrib/libtests/$(DEPDIR)/$(am__dirstamp)
 
@@ -1362,6 +1383,7 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@contrib/libtests/$(DEPDIR)/pngstest.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@contrib/libtests/$(DEPDIR)/pngunknown.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@contrib/libtests/$(DEPDIR)/pngvalid.Po@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@contrib/libtests/$(DEPDIR)/pngwritecheck.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@contrib/libtests/$(DEPDIR)/timepng.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@contrib/tools/$(DEPDIR)/png-fix-itxt.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@contrib/tools/$(DEPDIR)/pngcp.Po@am__quote@ # am--include-marker
@@ -1828,6 +1850,13 @@ recheck: all $(check_PROGRAMS)
 tests/pngtest-all.log: tests/pngtest-all
 	@p='tests/pngtest-all'; \
 	b='tests/pngtest-all'; \
+	$(am__check_pre) $(LOG_DRIVER) --test-name "$$f" \
+	--log-file $$b.log --trs-file $$b.trs \
+	$(am__common_driver_flags) $(AM_LOG_DRIVER_FLAGS) $(LOG_DRIVER_FLAGS) -- $(LOG_COMPILE) \
+	"$$tst" $(AM_TESTS_FD_REDIRECT)
+tests/pngwritecheck.log: tests/pngwritecheck
+	@p='tests/pngwritecheck'; \
+	b='tests/pngwritecheck'; \
 	$(am__check_pre) $(LOG_DRIVER) --test-name "$$f" \
 	--log-file $$b.log --trs-file $$b.trs \
 	$(am__common_driver_flags) $(AM_LOG_DRIVER_FLAGS) $(LOG_DRIVER_FLAGS) -- $(LOG_COMPILE) \
@@ -2482,6 +2511,7 @@ distclean: distclean-am
 	-rm -f contrib/libtests/$(DEPDIR)/pngstest.Po
 	-rm -f contrib/libtests/$(DEPDIR)/pngunknown.Po
 	-rm -f contrib/libtests/$(DEPDIR)/pngvalid.Po
+	-rm -f contrib/libtests/$(DEPDIR)/pngwritecheck.Po
 	-rm -f contrib/libtests/$(DEPDIR)/timepng.Po
 	-rm -f contrib/tools/$(DEPDIR)/png-fix-itxt.Po
 	-rm -f contrib/tools/$(DEPDIR)/pngcp.Po
@@ -2574,6 +2604,7 @@ maintainer-clean: maintainer-clean-am
 	-rm -f contrib/libtests/$(DEPDIR)/pngstest.Po
 	-rm -f contrib/libtests/$(DEPDIR)/pngunknown.Po
 	-rm -f contrib/libtests/$(DEPDIR)/pngvalid.Po
+	-rm -f contrib/libtests/$(DEPDIR)/pngwritecheck.Po
 	-rm -f contrib/libtests/$(DEPDIR)/timepng.Po
 	-rm -f contrib/tools/$(DEPDIR)/png-fix-itxt.Po
 	-rm -f contrib/tools/$(DEPDIR)/pngcp.Po
@@ -2706,6 +2737,7 @@ $(srcdir)/scripts/pnglibconf.h.prebuilt:
 pngtest.o: pnglibconf.h
 
 contrib/libtests/makepng.o: pnglibconf.h
+contrib/libtests/pngwritecheck.o: pnglibconf.h
 contrib/libtests/pnggetset.o: pnglibconf.h
 contrib/libtests/pngimage.o: pnglibconf.h
 contrib/libtests/pnginterlace.o: pnglibconf.h

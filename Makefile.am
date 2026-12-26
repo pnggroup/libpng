@@ -13,7 +13,8 @@ ACLOCAL_AMFLAGS = -I scripts/autoconf
 
 # test programs - run on make check, make distcheck
 if ENABLE_TESTS
-check_PROGRAMS= pngtest pnggetset pngreadend pngunknown pngstest pngvalid pngimage \
+check_PROGRAMS= pngtest pngwritecheck \
+   pnggetset pngreadend pngunknown pngstest pngvalid pngimage \
    pnginterlace pngcp
 if HAVE_CLOCK_GETTIME
 check_PROGRAMS += timepng
@@ -42,6 +43,9 @@ BUILT_SOURCES = pnglibconf.h
 if ENABLE_TESTS
 pngtest_SOURCES = pngtest.c
 pngtest_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
+
+pngwritecheck_SOURCES = contrib/libtests/pngwritecheck.c
+pngwritecheck_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 
 pnggetset_SOURCES = contrib/libtests/pnggetset.c
 pnggetset_LDADD = libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
@@ -83,6 +87,7 @@ endif
 if ENABLE_TESTS
 TESTS =\
    tests/pngtest-all\
+   tests/pngwritecheck\
    tests/pnggetset\
    tests/pngreadend\
    tests/pngvalid-gamma-16-to-8\
@@ -136,6 +141,7 @@ lib_LTLIBRARIES=libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@.la
 libpng@PNGLIB_MAJOR@@PNGLIB_MINOR@_la_SOURCES = png.c pngerror.c\
 	pngget.c pngmem.c pngpread.c pngread.c pngrio.c pngrtran.c pngrutil.c\
 	pngset.c pngtrans.c pngwio.c pngwrite.c pngwtran.c pngwutil.c\
+	pngwsimd.h pngwfilter.h arm/filter_write.h intel/filter_write.h\
 	png.h pngconf.h pngdebug.h pnginfo.h pngpriv.h pngstruct.h pngusr.dfa
 
 if PNG_ARM_NEON
@@ -316,6 +322,7 @@ $(srcdir)/scripts/pnglibconf.h.prebuilt:
 pngtest.o: pnglibconf.h
 
 contrib/libtests/makepng.o: pnglibconf.h
+contrib/libtests/pngwritecheck.o: pnglibconf.h
 contrib/libtests/pnggetset.o: pnglibconf.h
 contrib/libtests/pngimage.o: pnglibconf.h
 contrib/libtests/pnginterlace.o: pnglibconf.h
