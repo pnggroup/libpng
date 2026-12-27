@@ -246,6 +246,7 @@ defined(PNG_READ_BACKGROUND_SUPPORTED)
       non-zero */
    /* Data valid if (valid & PNG_INFO_IDAT) non-zero */
    png_byte **row_pointers;        /* the image bits */
+   png_uint_32 row_pointers_height; /* rows allocated, independent of IHDR */
 #endif
 
 #ifdef PNG_cHRM_SUPPORTED

@@ -462,7 +462,17 @@ png_data_freer(const png_struct *png_ptr, png_info *info_ptr,
       return;
 
    if (freer == PNG_DESTROY_WILL_FREE_DATA)
+   {
+#ifdef PNG_INFO_IMAGE_SUPPORTED
+      /* The application supplies the row count when transferring ownership.
+       * Repeating this call for already-owned rows must not change it.
+       */
+      if ((mask & PNG_FREE_ROWS) != 0 &&
+          (info_ptr->free_me & PNG_FREE_ROWS) == 0)
+         info_ptr->row_pointers_height = info_ptr->height;
+#endif
       info_ptr->free_me |= mask;
+   }
 
    else if (freer == PNG_USER_WILL_FREE_DATA)
       info_ptr->free_me &= ~mask;
@@ -658,12 +668,13 @@ png_free_data(const png_struct *png_ptr, png_info *info_ptr, png_uint_32 mask,
       if (info_ptr->row_pointers != NULL)
       {
          png_uint_32 row;
-         for (row = 0; row < info_ptr->height; row++)
+         for (row = 0; row < info_ptr->row_pointers_height; row++)
             png_free(png_ptr, info_ptr->row_pointers[row]);
 
          png_free(png_ptr, info_ptr->row_pointers);
          info_ptr->row_pointers = NULL;
       }
+      info_ptr->row_pointers_height = 0;
       info_ptr->valid &= ~PNG_INFO_IDAT;
    }
 #endif

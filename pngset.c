@@ -1921,9 +1921,14 @@ png_set_rows(const png_struct *png_ptr, png_info *info_ptr,
    if (png_ptr == NULL || info_ptr == NULL)
       return;
 
-   if (info_ptr->row_pointers != NULL &&
-       (info_ptr->row_pointers != row_pointers))
-      png_free_data(png_ptr, info_ptr, PNG_FREE_ROWS, 0);
+   if (info_ptr->row_pointers != row_pointers)
+   {
+      if (info_ptr->row_pointers != NULL)
+         png_free_data(png_ptr, info_ptr, PNG_FREE_ROWS, 0);
+
+      info_ptr->row_pointers_height =
+          row_pointers != NULL ? info_ptr->height : 0;
+   }
 
    info_ptr->row_pointers = row_pointers;
 
