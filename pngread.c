@@ -1138,16 +1138,18 @@ png_read_png(png_struct *png_ptr, png_info *info_ptr,
    if (info_ptr->row_pointers == NULL)
    {
       png_uint_32 iptr;
+      png_uint_32 height = info_ptr->height;
 
       info_ptr->row_pointers = png_voidcast(png_byte **, png_malloc(png_ptr,
-          info_ptr->height * (sizeof (png_byte *))));
+          height * (sizeof (png_byte *))));
+      info_ptr->row_pointers_height = height;
 
-      for (iptr=0; iptr<info_ptr->height; iptr++)
+      for (iptr=0; iptr<height; iptr++)
          info_ptr->row_pointers[iptr] = NULL;
 
       info_ptr->free_me |= PNG_FREE_ROWS;
 
-      for (iptr = 0; iptr < info_ptr->height; iptr++)
+      for (iptr = 0; iptr < height; iptr++)
          info_ptr->row_pointers[iptr] = png_voidcast(png_byte *,
              png_malloc(png_ptr, info_ptr->rowbytes));
    }

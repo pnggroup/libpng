@@ -910,6 +910,98 @@ test_quantize_arguments(void)
 }
 #endif /* PNG_READ_QUANTIZE_SUPPORTED */
 
+#if defined(PNG_INFO_IMAGE_SUPPORTED) && defined(PNG_USER_MEM_SUPPORTED)
+static int row_allocations;
+
+static void * PNGCBAPI
+row_malloc(png_structp png_ptr, size_t size)
+{
+   void *ptr = malloc(size);
+   (void)png_ptr;
+   if (ptr != NULL)
+      ++row_allocations;
+   return ptr;
+}
+
+static void PNGCBAPI
+row_free(png_structp png_ptr, void *ptr)
+{
+   (void)png_ptr;
+   if (ptr != NULL)
+   {
+      --row_allocations;
+      free(ptr);
+   }
+}
+
+/* Changing IHDR must not change how many allocated rows are released. */
+static int
+test_row_allocation_height(void)
+{
+   mem_buf buf;
+   png_structp png_ptr;
+   png_infop info_ptr;
+   png_byte row[3] = { 1, 2, 3 };
+   int i;
+
+   buf.len = 0;
+   buf.pos = 0;
+   png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL);
+   if (png_ptr == NULL)
+      return 1;
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_write_struct(&png_ptr, NULL);
+      return 1;
+   }
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      png_destroy_write_struct(&png_ptr, &info_ptr);
+      return 1;
+   }
+   png_set_write_fn(png_ptr, &buf, mem_write, mem_flush);
+   png_set_IHDR(png_ptr, info_ptr, 1, 3, 8, PNG_COLOR_TYPE_RGB,
+       PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+   png_write_info(png_ptr, info_ptr);
+   for (i = 0; i < 3; ++i)
+      png_write_row(png_ptr, row);
+   png_write_end(png_ptr, info_ptr);
+   png_destroy_write_struct(&png_ptr, &info_ptr);
+
+   row_allocations = 0;
+   png_ptr = png_create_read_struct_2(PNG_LIBPNG_VER_STRING,
+       NULL, NULL, NULL, NULL, row_malloc, row_free);
+   if (png_ptr == NULL)
+      return 1;
+   info_ptr = png_create_info_struct(png_ptr);
+   if (info_ptr == NULL)
+   {
+      png_destroy_read_struct(&png_ptr, NULL, NULL);
+      return 1;
+   }
+   if (setjmp(png_jmpbuf(png_ptr)))
+   {
+      png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+      return 1;
+   }
+   png_set_read_fn(png_ptr, &buf, mem_read);
+   png_read_png(png_ptr, info_ptr, PNG_TRANSFORM_IDENTITY, NULL);
+   png_set_IHDR(png_ptr, info_ptr, 1, 1, 8, PNG_COLOR_TYPE_RGB,
+       PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+   png_set_rows(png_ptr, info_ptr, png_get_rows(png_ptr, info_ptr));
+   png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+   if (row_allocations != 0)
+   {
+      fprintf(stderr, "pnggetset: %d row allocations not released\n",
+          row_allocations);
+      return 1;
+   }
+   return 0;
+}
+#endif /* INFO_IMAGE && USER_MEM */
+
 int
 main(void)
 {
@@ -999,6 +1091,18 @@ main(void)
    printf("Testing png_set_quantize argument checks... ");
    fflush(stdout);
    if (test_quantize_arguments() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
+
+#if defined(PNG_INFO_IMAGE_SUPPORTED) && defined(PNG_USER_MEM_SUPPORTED)
+   printf("Testing row allocation height after IHDR change... ");
+   fflush(stdout);
+   if (test_row_allocation_height() != 0)
    {
       printf("FAIL\n");
       result = 1;
