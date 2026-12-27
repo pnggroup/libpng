@@ -826,7 +826,10 @@ png_inflate_read(png_struct *png_ptr, png_byte *read_buffer, uInt read_size,
    {
       int ret;
 
-      /* next_in and avail_in must have been initialized by the caller. */
+      /* next_in and avail_in must have been initialized by the caller.
+       * Clear any message left by an earlier partial png_inflate_read call.
+       */
+      png_ptr->zstream.msg = NULL;
       png_ptr->zstream.next_out = next_out;
       png_ptr->zstream.avail_out = 0; /* set in the loop */
 
@@ -857,12 +860,16 @@ png_inflate_read(png_struct *png_ptr, png_byte *read_buffer, uInt read_size,
 
          /* Use Z_SYNC_FLUSH when there is no more chunk data to ensure that all
           * the available output is produced; this allows reading of truncated
-          * streams.
+          * streams.  When finish is set, keep draining input even after the
+          * output buffer is full so a trailing deflate end-of-block or
+          * Adler-32 checksum split across a read_buffer boundary is consumed
+          * and verified.
           */
          ret = png_zlib_inflate(png_ptr, *chunk_bytes > 0 ?
              Z_NO_FLUSH : (finish ? Z_FINISH : Z_SYNC_FLUSH));
       }
-      while (ret == Z_OK && (*out_size > 0 || png_ptr->zstream.avail_out > 0));
+      while (ret == Z_OK &&
+          (finish != 0 || *out_size > 0 || png_ptr->zstream.avail_out > 0));
 
       *out_size += png_ptr->zstream.avail_out;
       png_ptr->zstream.avail_out = 0; /* Should not be required, but is safe */
@@ -1418,25 +1425,32 @@ png_handle_iCCP(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
                               if (png_icc_check_tag_table(png_ptr,
                                        keyword, profile_length, profile) != 0)
                               {
+                                 int ret;
+                                 int extra;
+
                                  /* The profile has been validated for basic
                                   * security issues, so read the whole thing in.
                                   */
                                  size = profile_length - (sizeof profile_header)
                                      - 12 * tag_count;
 
-                                 (void)png_inflate_read(png_ptr, local_buffer,
+                                 ret = png_inflate_read(png_ptr, local_buffer,
                                      (sizeof local_buffer), &length,
                                      profile + (sizeof profile_header) +
                                      12 * tag_count, &size, 1/*finish*/);
 
-                                 if (length > 0 && !(png_ptr->flags &
+                                 extra = (length > 0 ||
+                                     png_ptr->zstream.avail_in > 0);
+
+                                 if (ret == Z_STREAM_END && size == 0 &&
+                                     extra != 0 && !(png_ptr->flags &
                                      PNG_FLAG_BENIGN_ERRORS_WARN))
                                     errmsg = "extra compressed data";
 
                                  /* But otherwise allow extra data: */
-                                 else if (size == 0)
+                                 else if (ret == Z_STREAM_END && size == 0)
                                  {
-                                    if (length > 0)
+                                    if (extra != 0)
                                     {
                                        /* This can be handled completely, so
                                         * keep going.
@@ -1485,6 +1499,11 @@ png_handle_iCCP(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
                                        return handled_ok;
                                     }
                                  }
+
+                                 else if (size == 0 && ret == Z_BUF_ERROR &&
+                                     extra != 0)
+                                    errmsg = "extra compressed data";
+
                                  if (errmsg == NULL)
                                     errmsg = png_ptr->zstream.msg;
                               }

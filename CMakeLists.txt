@@ -382,6 +382,9 @@ set(pngapngseq_sources
 set(pngfilter_sources
     contrib/libtests/pngfilter.c
 )
+set(pngiccp_sources
+    contrib/libtests/pngiccp.c
+)
 set(pngunknown_sources
     contrib/libtests/pngunknown.c
 )
@@ -578,6 +581,15 @@ if(PNG_TESTS AND PNG_SHARED)
 
   png_add_test(NAME pngfilter
                COMMAND pngfilter)
+
+  # pngiccp test:
+  # iCCP chunk decompression, trailer handling, and roundtrip checks.
+  add_executable(pngiccp ${pngiccp_sources})
+  target_link_libraries(pngiccp
+                        PRIVATE png_shared)
+
+  png_add_test(NAME pngiccp
+               COMMAND pngiccp)
 
   # pngvalid tests:
   # Internal validation of standard and progressive reading,
