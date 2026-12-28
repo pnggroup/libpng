@@ -1,0 +1,4 @@
+#!/bin/sh
+
+# Ancillary chunks before and after IHDR.
+exec ./pngihdr

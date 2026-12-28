@@ -373,6 +373,9 @@ set(pngstest_sources
 set(pnggetset_sources
     contrib/libtests/pnggetset.c
 )
+set(pngihdr_sources
+    contrib/libtests/pngihdr.c
+)
 set(pngreadend_sources
     contrib/libtests/pngreadend.c
 )
@@ -549,6 +552,15 @@ if(PNG_TESTS AND PNG_SHARED)
 
   png_add_test(NAME pnggetset
                COMMAND pnggetset)
+
+  # pngihdr test:
+  # Ancillary chunks before and after IHDR.
+  add_executable(pngihdr ${pngihdr_sources})
+  target_link_libraries(pngihdr
+                        PRIVATE png_shared)
+
+  png_add_test(NAME pngihdr
+               COMMAND pngihdr)
 
   # pngreadend test:
   # Reading the end of a PNG without reading the image.
