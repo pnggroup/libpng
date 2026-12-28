@@ -1350,7 +1350,8 @@ png_write_tRNS(png_struct *png_ptr, const png_byte *trans_alpha,
 
    if (color_type == PNG_COLOR_TYPE_PALETTE)
    {
-      if (num_trans <= 0 || num_trans > (int)png_ptr->num_palette)
+      if (num_trans <= 0 || num_trans > (int)png_ptr->num_palette ||
+          trans_alpha == NULL)
       {
          png_app_warning(png_ptr,
              "Invalid number of transparent colors specified");

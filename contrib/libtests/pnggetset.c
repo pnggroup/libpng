@@ -910,6 +910,119 @@ test_quantize_arguments(void)
 }
 #endif /* PNG_READ_QUANTIZE_SUPPORTED */
 
+#ifdef PNG_tRNS_SUPPORTED
+/* Test: png_set_tRNS rejects counts outside [0, 256] and counts with no
+ * accompanying transparency data.  65537 must not truncate to 1 while
+ * discarding the alpha array.
+ */
+static int trns_warnings;
+
+static void PNGCBAPI
+trns_error(png_structp png_ptr, png_const_charp message)
+{
+   (void)message;
+   png_longjmp(png_ptr, 1);
+}
+
+static void PNGCBAPI
+trns_warning(png_structp png_ptr, png_const_charp message)
+{
+   (void)png_ptr;
+   (void)message;
+   ++trns_warnings;
+}
+
+static int
+test_trns_arguments(void)
+{
+   static const struct
+   {
+      int num_trans;
+      int use_alpha;
+      int use_color;
+      int rejected;
+   } cases[] =
+   {
+      {     0, 0, 0, 0 },
+      {     1, 1, 0, 0 },
+      {   256, 1, 0, 0 },
+      {     0, 0, 1, 0 },
+      {     1, 0, 1, 0 },
+      {    -1, 1, 0, 1 },
+      {   257, 1, 0, 1 },
+      { 65537, 1, 0, 1 },
+      {     1, 0, 0, 1 },
+      {     2, 0, 1, 1 }
+   };
+   static png_byte alpha[256];
+   png_color_16 color;
+   int index, benign, result = 0;
+
+   memset(alpha, 128, sizeof alpha);
+   memset(&color, 0, sizeof color);
+
+   for (index = 0; index < (int)(sizeof cases / sizeof cases[0]); index++)
+   {
+      for (benign = 0; benign <= 1; benign++)
+      {
+         png_structp png_ptr = png_create_write_struct(
+             PNG_LIBPNG_VER_STRING, NULL, trns_error, trns_warning);
+         png_infop info_ptr;
+         int rejected;
+
+         if (png_ptr == NULL)
+            return 1;
+         info_ptr = png_create_info_struct(png_ptr);
+         if (info_ptr == NULL)
+         {
+            png_destroy_write_struct(&png_ptr, NULL);
+            return 1;
+         }
+#ifdef PNG_BENIGN_ERRORS_SUPPORTED
+         png_set_benign_errors(png_ptr, benign);
+#endif
+         trns_warnings = 0;
+         if (setjmp(png_jmpbuf(png_ptr)))
+         {
+            rejected = 1;
+         }
+         else
+         {
+            png_set_tRNS(png_ptr, info_ptr,
+                cases[index].use_alpha ? alpha : NULL,
+                cases[index].num_trans,
+                cases[index].use_color ? &color : NULL);
+            rejected = trns_warnings != 0;
+            /* A rejected call must not leave a tRNS entry behind. */
+            if (rejected == 0 && cases[index].rejected != 0)
+            {
+               png_bytep got_alpha = NULL;
+               int got_num = 0;
+               png_get_tRNS(png_ptr, info_ptr, &got_alpha, &got_num, NULL);
+               if (got_num != 0 && got_alpha == NULL)
+                  rejected = -1; /* inconsistent state, not a rejection */
+            }
+         }
+         png_destroy_write_struct(&png_ptr, &info_ptr);
+
+         if (rejected != cases[index].rejected)
+         {
+            fprintf(stderr,
+                "pnggetset: png_set_tRNS(num_trans=%d, alpha=%d, "
+                "color=%d) %s%s\n", cases[index].num_trans,
+                cases[index].use_alpha, cases[index].use_color,
+                rejected != 0 ? "rejected valid arguments" :
+                    "accepted invalid arguments",
+                benign != 0 ? " in benign-errors mode" : "");
+            result = 1;
+         }
+      }
+   }
+
+   return result;
+}
+#endif /* PNG_tRNS_SUPPORTED */
+
 int
 main(void)
 {
@@ -994,6 +1107,18 @@ main(void)
    }
    else
       printf("PASS\n");
+
+#ifdef PNG_tRNS_SUPPORTED
+   printf("Testing png_set_tRNS argument checks... ");
+   fflush(stdout);
+   if (test_trns_arguments() != 0)
+   {
+      printf("FAIL\n");
+      result = 1;
+   }
+   else
+      printf("PASS\n");
+#endif
 
 #ifdef PNG_READ_QUANTIZE_SUPPORTED
    printf("Testing png_set_quantize argument checks... ");

@@ -251,7 +251,8 @@ png_write_info(png_struct *png_ptr, const png_info *info_ptr)
 #ifdef PNG_WRITE_INVERT_ALPHA_SUPPORTED
       /* Invert the alpha channel (in tRNS) */
       if ((png_ptr->transformations & PNG_INVERT_ALPHA) != 0 &&
-          info_ptr->color_type == PNG_COLOR_TYPE_PALETTE)
+          info_ptr->color_type == PNG_COLOR_TYPE_PALETTE &&
+          info_ptr->trans_alpha != NULL)
       {
          int j, jend;
 

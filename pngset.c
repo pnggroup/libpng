@@ -1183,8 +1183,24 @@ png_set_tRNS(png_struct *png_ptr, png_info *info_ptr,
    png_debug1(1, "in %s storage function", "tRNS");
 
    if (png_ptr == NULL || info_ptr == NULL)
-
       return;
+
+   /* Reject counts that cannot be stored in info_ptr->num_trans or that
+    * have no accompanying transparency data.  Without this check a count
+    * such as 65537 is truncated to 1 by the cast below while trans_alpha
+    * is discarded, leaving a valid tRNS entry with a NULL alpha array;
+    * writing it then emits a malformed chunk, and the INVERT_ALPHA
+    * write transform dereferences the NULL array.  A count of 1 with a
+    * trans_color and no trans_alpha remains valid for gray/RGB images.
+    */
+   if (num_trans < 0 || num_trans > PNG_MAX_PALETTE_LENGTH ||
+       (trans_alpha == NULL && trans_color == NULL && num_trans != 0) ||
+       (trans_alpha == NULL && num_trans > 1))
+   {
+      png_app_error(png_ptr, "png_set_tRNS: invalid number of "
+          "transparent entries");
+      return;
+   }
 
    if (trans_alpha != NULL)
    {
