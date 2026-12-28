@@ -310,8 +310,12 @@ png_crc_error(png_struct *png_ptr, int handle_as_ancillary)
  */
 static int
 png_crc_finish_critical(png_struct *png_ptr, png_uint_32 skip,
-      int handle_as_ancillary)
+      int handle_as_ancillary, const char *crc_error)
 {
+#ifndef PNG_ERROR_TEXT_SUPPORTED
+   PNG_UNUSED(crc_error)
+#endif
+
    /* The size of the local buffer for inflate is a good guess as to a
     * reasonable size to use for buffering reads from the application.
     */
@@ -348,7 +352,7 @@ png_crc_finish_critical(png_struct *png_ptr, png_uint_32 skip,
          png_chunk_warning(png_ptr, "CRC error");
 
       else
-         png_chunk_error(png_ptr, "CRC error");
+         png_chunk_error(png_ptr, crc_error != NULL ? crc_error : "CRC error");
 
       return 1;
    }
@@ -359,7 +363,7 @@ png_crc_finish_critical(png_struct *png_ptr, png_uint_32 skip,
 int /* PRIVATE */
 png_crc_finish(png_struct *png_ptr, png_uint_32 skip)
 {
-   return png_crc_finish_critical(png_ptr, skip, 0/*critical handling*/);
+   return png_crc_finish_critical(png_ptr, skip, 0, NULL);
 }
 
 #if defined(PNG_READ_iCCP_SUPPORTED) || defined(PNG_READ_iTXt_SUPPORTED) ||\
@@ -1031,7 +1035,7 @@ png_handle_PLTE(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
       png_crc_read(png_ptr, buf, num*3U);
       png_crc_finish_critical(png_ptr, length - 3U*num,
             /* Handle as ancillary if PLTE is optional: */
-            png_ptr->color_type != PNG_COLOR_TYPE_PALETTE);
+            png_ptr->color_type != PNG_COLOR_TYPE_PALETTE, NULL);
 
       for (i = 0U, j = 0U; i < num; i++)
       {
@@ -1056,7 +1060,7 @@ png_handle_PLTE(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 
    else /* not critical to this image */
    {
-      png_crc_finish_critical(png_ptr, length, 1/*handle as ancillary*/);
+      png_crc_finish_critical(png_ptr, length, 1/*as ancillary*/, NULL);
       png_chunk_benign_error(png_ptr, errmsg);
    }
 
@@ -1081,7 +1085,7 @@ png_handle_IEND(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    if (length != 0)
       png_chunk_benign_error(png_ptr, "invalid");
 
-   png_crc_finish_critical(png_ptr, length, 1/*handle as ancillary*/);
+   png_crc_finish_critical(png_ptr, length, 1/*as ancillary*/, NULL);
 
    return handled_ok;
    PNG_UNUSED(info_ptr)
@@ -3274,6 +3278,7 @@ png_handle_chunk(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
 
    png_handle_result_code handled = handled_error;
    const char *errmsg = NULL;
+   const char *crc_error = NULL;
 
    /* Is this a known chunk?  If not there are no checks performed here;
     * png_handle_unknown does the correct checks.  This means that the values
@@ -3312,7 +3317,11 @@ png_handle_chunk(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
    }
 
    else if (length < read_chunks[chunk_index].min_length)
+   {
       errmsg = "too short";
+      crc_error = "CRC error (too short)";
+   }
+
    else
    {
       /* NOTE: apart from IHDR the critical chunks (PLTE, IDAT and IEND) are set
@@ -3335,6 +3344,7 @@ png_handle_chunk(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
                goto MeetsLimit;
 
             errmsg = "length exceeds libpng limit";
+            crc_error = "CRC error (length exceeds libpng limit)";
             break;
 
          default:
@@ -3342,6 +3352,7 @@ png_handle_chunk(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
                goto MeetsLimit;
 
             errmsg = "too long";
+            crc_error = "CRC error (too long)";
             break;
 
          case NoCheck:
@@ -3361,8 +3372,11 @@ png_handle_chunk(png_struct *png_ptr, png_info *info_ptr, png_uint_32 length)
          png_chunk_error(png_ptr, errmsg);
       else /* ancillary chunk */
       {
-         /* The chunk data is skipped: */
-         png_crc_finish(png_ptr, length);
+         /* A fatal CRC error prevents the benign error below.  Include
+          * the length diagnosis in that case, without changing when we
+          * consume the chunk or how non-fatal CRC errors are reported.
+          */
+         png_crc_finish_critical(png_ptr, length, 0, crc_error);
          png_chunk_benign_error(png_ptr, errmsg);
       }
    }
