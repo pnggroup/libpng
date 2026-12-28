@@ -2925,6 +2925,13 @@ png_handle_unknown(png_struct *png_ptr, png_info *info_ptr,
 
    png_debug(1, "in png_handle_unknown");
 
+   /* Both readers can call this function directly for chunks with an
+    * explicit keep setting, bypassing the IHDR check in png_handle_chunk.
+    */
+   if ((png_ptr->mode & PNG_HAVE_IHDR) == 0 &&
+       PNG_CHUNK_ANCILLARY(png_ptr->chunk_name))
+      png_chunk_error(png_ptr, "missing IHDR");
+
 #ifdef PNG_READ_UNKNOWN_CHUNKS_SUPPORTED
    /* NOTE: this code is based on the code in libpng-1.4.12 except for fixing
     * the bug which meant that setting a non-default behavior for a specific

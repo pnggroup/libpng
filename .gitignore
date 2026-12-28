@@ -161,6 +161,7 @@ pngprefix.h
 /tests/*.trs
 /pngfilter
 /pnggetset
+/pngihdr
 /pngimage
 /pnginterlace
 /pngreadend
