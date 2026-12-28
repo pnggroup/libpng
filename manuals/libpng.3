@@ -3603,8 +3603,9 @@ width, height, bit_depth, and color_type must be the same in each call.
     trans_alpha    - array of alpha (transparency)
                      entries for palette (PNG_INFO_tRNS)
 
-    num_trans      - number of transparent entries
-                     (PNG_INFO_tRNS)
+    num_trans      - number of transparent entries, between
+                     0 and 256 (PNG_INFO_tRNS);
+                     png_set_tRNS() rejects other values
 
     trans_color    - graylevel or color sample values
                      (in order red, green, blue) of the
