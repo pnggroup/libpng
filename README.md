@@ -2,9 +2,11 @@ README for libpng version 1.8.0.git
 ===================================
 
 See the note about version numbers near the top of `png.h`.
-See `INSTALL` for instructions on how to install libpng.
+See [`manuals/libpng-install.txt`](manuals/libpng-install.txt) for instructions
+on how to install libpng.
 
-For a detailed description on using libpng, read `libpng-manual.txt`.
+For a detailed description on using libpng, read
+[`manuals/libpng-manual.txt`](manuals/libpng-manual.txt).
 For examples of libpng in a program, see `example.c` and `pngtest.c`.
 For usage information and restrictions (what little they are) on libpng,
 see `png.h`.  For a description on using zlib (the compression library
