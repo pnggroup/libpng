@@ -1185,6 +1185,15 @@ png_set_filter(png_struct *png_ptr, int method, int filters)
                    png_malloc(png_ptr, buf_size));
          }
       }
+      /* The stripping above must not leave 0 behind: that is
+       * PNG_NO_FILTERS, the "choose automatically" sentinel that
+       * png_write_IHDR expands to PNG_ALL_FILTERS, not an explicit
+       * filter set.  png_write_start_row already guards against
+       * this; do the same here.
+       */
+      if (filters == 0)
+         filters = PNG_FILTER_NONE;
+
       png_ptr->do_filter = (png_byte)filters;
 #endif
    }
