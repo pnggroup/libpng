@@ -4082,8 +4082,8 @@ READ APIs
       The PNG header is read from the given memory buffer.
 
    int png_image_finish_read(png_image *image,
-      png_color *background, void *buffer,
-      png_int_32 row_stride, void *colormap));
+      const png_color *background, void *buffer,
+      png_int_32 row_stride, void *colormap);
 
       Finish reading the image into the supplied buffer and
       clean up the png_image structure.
@@ -4138,8 +4138,8 @@ be written:
 
    int png_image_write_to_memory (png_image *image, void *memory,
       size_t *memory_bytes,
-      int convert_to_8_bit, const void *buffer, ptrdiff_t row_stride,
-      const void *colormap));
+      int convert_to_8_bit, const void *buffer, png_int_32 row_stride,
+      const void *colormap);
 
       Write the image to memory.
 
@@ -4154,10 +4154,10 @@ With all write APIs if image is in one of the linear formats with
 a (png_byte) PNG gamma encoded according to the sRGB specification, otherwise
 a 16-bit linear encoded PNG file is written.
 
-With all APIs row_stride is handled as in the read APIs - it is the spacing
-from one row to the next in component sized units (float) and if negative
-indicates a bottom-up row layout in the buffer.  If you pass zero, libpng will
-calculate the row_stride for you from the width and number of channels.
+As in the read APIs, row_stride is the distance between adjacent rows,
+measured in png_byte or png_uint_16 units as appropriate for the buffer
+format.  A negative value indicates a bottom-up layout.  If row_stride is
+zero, libpng calculates it from the image width and number of channels.
 
 Note that the write API does not support interlacing, sub-8-bit pixels,
 indexed (paletted) images, or most ancillary chunks.
