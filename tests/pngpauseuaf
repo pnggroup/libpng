@@ -1,0 +1,6 @@
+#!/bin/sh
+
+# pngpauseuaf test:
+# Progressive pause during IDAT must not leave zstream pointing at a freed
+# save buffer.
+exec ./pngpauseuaf

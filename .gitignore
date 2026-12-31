@@ -163,6 +163,7 @@ pngprefix.h
 /pnggetset
 /pngimage
 /pnginterlace
+/pngpauseuaf
 /pngreadend
 /pngstest
 /pngtest

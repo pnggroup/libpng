@@ -382,6 +382,9 @@ set(pngapngseq_sources
 set(pngfilter_sources
     contrib/libtests/pngfilter.c
 )
+set(pngpauseuaf_sources
+    contrib/libtests/pngpauseuaf.c
+)
 set(pngunknown_sources
     contrib/libtests/pngunknown.c
 )
@@ -578,6 +581,18 @@ if(PNG_TESTS AND PNG_SHARED)
 
   png_add_test(NAME pngfilter
                COMMAND pngfilter)
+
+  # pngpauseuaf test:
+  # Progressive pause during IDAT must not leave zstream pointing at a
+  # freed save buffer.
+  if(UNIX)
+    add_executable(pngpauseuaf ${pngpauseuaf_sources})
+    target_link_libraries(pngpauseuaf
+                          PRIVATE png_shared)
+
+    png_add_test(NAME pngpauseuaf
+                 COMMAND pngpauseuaf)
+  endif()
 
   # pngvalid tests:
   # Internal validation of standard and progressive reading,
