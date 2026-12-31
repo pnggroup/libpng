@@ -463,6 +463,31 @@ png_push_fill_buffer(png_struct *png_ptr, png_byte *buffer, size_t length)
 void /* PRIVATE */
 png_push_save_buffer(png_struct *png_ptr)
 {
+   /* If an active inflate is reading from the save buffer, remember the
+    * offset of its next input so that the pointer can be refreshed after the
+    * buffer is compacted or reallocated below.  This can happen when a row
+    * callback calls png_process_data_pause(save=1) while png_process_IDAT_data
+    * is running.
+    */
+   size_t zstream_offset = 0;
+   int zstream_in_save_buffer = 0;
+
+   if (png_ptr->zstream.avail_in > 0 &&
+       png_ptr->zstream.next_in != NULL &&
+       png_ptr->save_buffer != NULL &&
+       png_ptr->save_buffer_size != 0)
+   {
+      size_t next_in = (size_t)png_ptr->zstream.next_in;
+      size_t save_start = (size_t)png_ptr->save_buffer_ptr;
+      size_t save_end = save_start + png_ptr->save_buffer_size;
+
+      if (next_in >= save_start && next_in < save_end)
+      {
+         zstream_in_save_buffer = 1;
+         zstream_offset = next_in - save_start;
+      }
+   }
+
    if (png_ptr->save_buffer_size != 0)
    {
       if (png_ptr->save_buffer_ptr != png_ptr->save_buffer)
@@ -518,6 +543,10 @@ png_push_save_buffer(png_struct *png_ptr)
    }
    png_ptr->save_buffer_ptr = png_ptr->save_buffer;
    png_ptr->buffer_size = 0;
+
+   if (zstream_in_save_buffer != 0)
+      png_ptr->zstream.next_in =
+          png_ptr->save_buffer + zstream_offset;
 }
 
 void /* PRIVATE */
