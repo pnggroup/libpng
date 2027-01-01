@@ -85,6 +85,7 @@
 #endif /* !RELEASE_BUILD */
 
 #include <float.h>  /* For floating point constants */
+#include <limits.h> /* For CHAR_BIT */
 #include <stdlib.h> /* For malloc */
 #include <string.h> /* For memcpy, memset */
 #include <math.h>   /* For floor */
@@ -189,11 +190,31 @@ safecatn(char *buffer, size_t bufsize, size_t pos, int n)
    return safecat(buffer, bufsize, pos, number);
 }
 
+/* Upper bound on decimal digits in an unsigned integer of num_bytes bytes
+ * (302/1000 > log10(2); exact for 16-, 32-, 64-, and 128-bit unsigned ints):
+ */
+#define UINT_BYTES_TO_MAX_DECIMAL_DIGITS(num_bytes) \
+   (((num_bytes) * CHAR_BIT * 302 + 999) / 1000)
+
 #ifdef PNG_READ_TRANSFORMS_SUPPORTED
+/* Maximum fractional precision accepted by safecatd() and worst-case buffer
+ * size for "%.*f": sign ('-') + integer digits (DBL_MAX_10_EXP + 1) +
+ * decimal point ('.') + fractional digits + NUL terminator.
+ */
+#define SAFECATD_MAX_PRECISION 16
+#define SAFECATD_BUF_SIZE \
+   (1 + (DBL_MAX_10_EXP + 1) + 1 + SAFECATD_MAX_PRECISION + 1)
+
 static size_t
 safecatd(char *buffer, size_t bufsize, size_t pos, double d, int precision)
 {
-   char number[64];
+   char number[SAFECATD_BUF_SIZE];
+
+   if (precision < 0)
+      precision = 0;
+   else if (precision > SAFECATD_MAX_PRECISION)
+      precision = SAFECATD_MAX_PRECISION;
+
    sprintf(number, "%.*f", precision, d);
    return safecat(buffer, bufsize, pos, number);
 }
@@ -5500,10 +5521,13 @@ standard_check_text(const png_struct *pp, const png_text *tp,
    {
       if (tp->text_length != strlen(text))
       {
-         char buf[64];
-         sprintf(buf, "text length changed[%lu->%lu], ",
+#        define TEXT_LEN_CHANGED_FMT "text length changed[%lu->%lu], "
+         char buf[sizeof TEXT_LEN_CHANGED_FMT
+            + 2 * UINT_BYTES_TO_MAX_DECIMAL_DIGITS(sizeof(unsigned long))];
+         sprintf(buf, TEXT_LEN_CHANGED_FMT,
             (unsigned long)strlen(text), (unsigned long)tp->text_length);
          pos = safecat(msg, sizeof msg, pos, buf);
+#        undef TEXT_LEN_CHANGED_FMT
       }
 
       if (strcmp(tp->text, text) != 0)
