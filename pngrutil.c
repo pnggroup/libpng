@@ -154,11 +154,13 @@ check_chunk_name(png_uint_32 name)
 {
    png_uint_32 t;
 
-   /* Remove bit 5 from all but the reserved byte; this means
-    * every 8-bit unit must be in the range 65-90 to be valid.
-    * So bit 5 must be zero, bit 6 must be set and bit 7 zero.
+   /* Remove bit 5 from all four bytes.  This means every 8-bit unit must
+    * be in the range 65-90 to be valid.  So bit 6 must be set and bit 7
+    * zero.  The reserved bit (bit 5 of the third byte) must be zero in
+    * conforming files, but the PNG specification says decoders should
+    * treat such a chunk as unknown rather than reject the image.
     */
-   name &= ~PNG_U32(32,32,0,32);
+   name &= ~PNG_U32(32,32,32,32);
    t = (name & ~0x1f1f1f1fU) ^ 0x40404040U;
 
    /* Subtract 65 for each 8-bit quantity, this must not

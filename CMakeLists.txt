@@ -541,6 +541,11 @@ if(PNG_TESTS AND PNG_SHARED)
                COMMAND pngtest
                FILES "${TEST_PNG3_PNGS}")
 
+  # An ancillary chunk with a lowercase third letter must be treated as unknown.
+  png_add_test(NAME pngtest-lowercase-chunk
+               COMMAND pngtest
+               FILES "${CMAKE_CURRENT_SOURCE_DIR}/contrib/testpngs/lowercase/lowercase-chunk-name.png")
+
   # pnggetset test:
   # Getter-to-setter roundtrips for various chunk types.
   add_executable(pnggetset ${pnggetset_sources})

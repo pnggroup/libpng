@@ -37,6 +37,10 @@ TEST(){
 # The "standard" test
 TEST --strict "${srcdir}"/pngtest.png
 
+# An ancillary chunk with a lowercase third letter is reserved, but the
+# specification says decoders must treat it as unknown, not reject it.
+TEST "${srcdir}"/contrib/testpngs/lowercase/lowercase-chunk-name.png
+
 # PNG-3 tests
 TEST --strict "${srcdir}"/contrib/testpngs/png-3/*.png
 
